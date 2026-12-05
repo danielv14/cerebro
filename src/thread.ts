@@ -343,9 +343,8 @@ export const reattachSummaries = (db: Database): void => {
   );
 };
 
-// Everything derived from how sessions group into threads, settled after ingest.
-// The order is load-bearing: summaries and digest failures follow the roots relink
-// just wrote.
+// The post-ingest settle. Relink must come before reattach: summaries and digest
+// failures follow the roots relink just wrote. Repo keys depend on neither.
 export const settleThreads = (db: Database): void => {
   db.transaction(() => {
     relinkThreads(db);

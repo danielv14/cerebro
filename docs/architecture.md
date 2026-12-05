@@ -344,9 +344,9 @@ adding a rollup column is a one-file change here plus a `SCHEMA_VERSION` bump.
   still linear in archive size, which is why `runIndex` gates it on having read a
   file.
 - **`settleThreads`** is what `runIndex` calls after ingest: `relinkThreads`, then
-  `reattachSummaries`, then `settleRepoKeys`, in one transaction. Everything keyed
-  on a thread's root lives behind it, so the indexer needs no import from the
-  digest layer. `reattachSummaries` has to follow the relink: a moved root leaves
+  `reattachSummaries`, then `settleRepoKeys`, in one transaction, so the indexer
+  needs no import from the digest layer. Repo keys depend on neither of the other
+  steps; `reattachSummaries` has to follow the relink: a moved root leaves
   its summary keyed on a session that is no longer a root, so the summary moves to
   the current root (stale, since it never covered the session that took over) or
   is dropped when that root already has a newer one, and digest failures recorded
