@@ -343,6 +343,14 @@ adding a rollup column is a one-file change here plus a `SCHEMA_VERSION` bump.
   (`session_id, is_sidechain`), and only rows whose link moved are written. Cost is
   still linear in archive size, which is why `runIndex` gates it on having read a
   file.
+- **`settleThreads`** is what `runIndex` calls after ingest: `relinkThreads`, then
+  `reattachSummaries`, then `settleRepoKeys`, in one transaction, so the indexer
+  needs no import from the digest layer. Repo keys depend on neither of the other
+  steps; `reattachSummaries` has to follow the relink: a moved root leaves
+  its summary keyed on a session that is no longer a root, so the summary moves to
+  the current root (stale, since it never covered the session that took over) or
+  is dropped when that root already has a newer one, and digest failures recorded
+  under a former root are cleared.
 
 ## FTS layer (`src/fts.ts`)
 
@@ -534,10 +542,8 @@ never summarizes on its own initiative; the hooks decide when.
   retried by every drain, costing tokens and a slot each time. The wait starts at
   the reconciler's 6-hour cadence and doubles per attempt up to a week; a stored
   summary clears it. A fatal result is the runner's problem, not the thread's, so
-  it records nothing. `reattachSummaries` runs after every relink: a moved root
-  leaves its summary keyed on a session that is no longer a root, so the summary
-  moves to the current root (stale, since it never covered the session that took
-  over) or is dropped when that root already has a newer one.
+  it records nothing. When a relink moves a root, the summary follows it (see
+  `settleThreads` in the thread module).
 - **`config.ts`** resolves the digest environment into one `DigestConfig` at the
   CLI edge, so nothing in the pipeline reads `process.env` and a test supplies the
   tiering, timeout and binary path directly. It does not move onto the command

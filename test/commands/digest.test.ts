@@ -11,7 +11,7 @@ import {
 import { openDb } from "../../src/db.ts";
 import { DIGEST_PROMPT_VERSION } from "../../src/digest/prompt.ts";
 import { staleThreads } from "../../src/digest/stale.ts";
-import { reattachSummaries } from "../../src/digest/store.ts";
+import { reattachSummaries } from "../../src/thread.ts";
 
 describe("staleListing, through the stale query", () => {
   const NOW = Date.parse("2026-07-15T12:00:00Z");
