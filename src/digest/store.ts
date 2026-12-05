@@ -81,37 +81,6 @@ export const recordDigestFailure = (
   );
 };
 
-// Keys with no sessions row are left alone: a summary outlives its sessions.
-export const reattachSummaries = (db: Database): void => {
-  const orphans = db
-    .query(
-      `SELECT su.root_session_id AS old, s.root_session_id AS root, su.summarized_at
-       FROM summaries su
-       JOIN sessions s ON s.session_id = su.root_session_id
-       WHERE s.root_session_id <> su.root_session_id
-       ORDER BY su.summarized_at DESC`,
-    )
-    .all() as { old: string; root: string; summarized_at: string }[];
-  const current = db.query("SELECT summarized_at FROM summaries WHERE root_session_id = ?");
-  const move = db.query(
-    "UPDATE summaries SET root_session_id = ?, source_last_ts = NULL WHERE root_session_id = ?",
-  );
-  const drop = db.query("DELETE FROM summaries WHERE root_session_id = ?");
-  for (const orphan of orphans) {
-    const existing = current.get(orphan.root) as { summarized_at: string } | null;
-    if (existing && existing.summarized_at >= orphan.summarized_at) {
-      drop.run(orphan.old);
-      continue;
-    }
-    if (existing) drop.run(orphan.root);
-    move.run(orphan.root, orphan.old);
-  }
-  db.run(
-    `DELETE FROM digest_failures WHERE root_session_id IN (
-       SELECT session_id FROM sessions WHERE root_session_id <> session_id)`,
-  );
-};
-
 export interface StoredSummary {
   root_session_id: string;
   summary: string;

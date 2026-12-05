@@ -1,8 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { count } from "./db.ts";
-import { reattachSummaries } from "./digest/store.ts";
 import { createGitResolver, type GitResolver } from "./git.ts";
-import { repoKey, settleRepoKeys } from "./repo.ts";
+import { repoKey } from "./repo.ts";
 import {
   cursorWriter,
   eachFileOutcome,
@@ -15,7 +14,7 @@ import {
 } from "./scan.ts";
 import type { SessionFile, SourceAdapter } from "./sources/adapter.ts";
 import { adapterFor, discoverAllSessionFiles } from "./sources/registry.ts";
-import { relinkThreads } from "./thread.ts";
+import { settleThreads } from "./thread.ts";
 
 interface FileMeta {
   sessionId: string;
@@ -317,13 +316,7 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
   // Gated on files ingested, not the message delta: a file can contribute only
   // title events, and a no-op run must stay O(files discovered).
   const relinked = tally.filesToRead > 0;
-  if (relinked) {
-    db.transaction(() => {
-      relinkThreads(db);
-      reattachSummaries(db);
-      settleRepoKeys(db);
-    })();
-  }
+  if (relinked) settleThreads(db);
 
   const after = count(db, "SELECT COUNT(*) AS c FROM messages");
   return { ...tally, newMessages: after - before, filesScanned: files.length, relinked };
