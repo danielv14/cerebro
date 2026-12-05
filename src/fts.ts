@@ -96,7 +96,8 @@ const messageHitJoins = `
     JOIN sessions s ON s.session_id = m.session_id
     LEFT JOIN threads t ON t.id = s.root_session_id`;
 
-// Every RankedHit column but the score, which each ranking query selects itself.
+// Every RankedHit column but the score, which each ranking query selects itself
+// (the snippet query must not call bm25(), see rankedMessageHitsPerThread).
 // Callers alias the table holding root_session_id `s` and the threads rollup `t`,
 // and bind the snippet length first.
 const rankedHitColumns = (table: string): string =>
@@ -120,7 +121,7 @@ export const rankedMessageHits = (
     ${messageHitJoins}
     WHERE messages_fts MATCH ?
     ${filters.where}
-    ORDER BY bm25(messages_fts)
+    ORDER BY score
     LIMIT ?`;
   return db
     .query(sql)
@@ -155,9 +156,9 @@ export const rankedMessageHitsPerThread = (
     .all(match, ...filters.params, window.limit) as { message_id: number; score: number }[];
   if (best.length === 0) return [];
 
-  // The scores come from the ranking query: bm25() here would re-run the MATCH's
-  // statistics once per IN value.
   const ids = best.map((row) => row.message_id);
+  // No bm25() here: under rowid IN, FTS5 re-runs the MATCH's statistics once per
+  // id, so the scores come from the ranking query instead.
   const hits = db
     .query(`
     SELECT ${messageHitColumns}

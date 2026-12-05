@@ -350,8 +350,10 @@ adding a rollup column is a one-file change here plus a `SCHEMA_VERSION` bump.
 id, snippet, bm25 score, and the rollup columns the ranking reads
 (`last_ts`, `repo_key`). `rankedMessageHitsPerThread` (and `rankedMessageHits`, for
 `search --all`) produces the message-FTS one and `rankedSummaryHits` the
-summary-FTS one, all here, and all take those columns from `rankedHitColumns`. They stay two queries because the two FTS tables differ,
-but the hit shape is declared once.
+summary-FTS one. All take the non-score columns from `rankedHitColumns` and
+select the score themselves, since the snippet query must not compute it. The
+queries stay separate because the two FTS tables differ, but the hit shape is
+declared once.
 
 `search` and `relevantThreads` used to carry their own copy of the
 FTS-join-sessions-join-rollup query and their own spelling of "best hit per

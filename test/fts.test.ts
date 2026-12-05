@@ -77,7 +77,8 @@ describe("search and relevant agree on thread rollup metadata (#119/#127)", () =
   });
 
   test("relevant finds a thread buried under a chatty one in one ranking query (#141)", () => {
-    // CHATTY matches strongly 200 times, more than a top-N row window would hold.
+    // CHATTY's 200 strong matches outnumber the 80-thread floor, so a row-counted
+    // window would hold nothing else.
     writeSession(
       env.projects,
       "-repo",
