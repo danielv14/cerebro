@@ -96,12 +96,12 @@ const messageHitJoins = `
     JOIN sessions s ON s.session_id = m.session_id
     LEFT JOIN threads t ON t.id = s.root_session_id`;
 
-// Every RankedHit column. Callers alias the table holding root_session_id `s` and the
-// threads rollup `t`, and bind the snippet length first.
+// Every RankedHit column but the score, which each ranking query selects itself.
+// Callers alias the table holding root_session_id `s` and the threads rollup `t`,
+// and bind the snippet length first.
 const rankedHitColumns = (table: string): string =>
   `s.root_session_id AS id,
     snippet(${table}, 0, '[', ']', ' … ', ?) AS snippet,
-    bm25(${table}) AS score,
     t.last_ts, t.repo_key`;
 
 const messageHitColumns = `
@@ -116,7 +116,7 @@ export const rankedMessageHits = (
 ): RankedMessageHit[] => {
   const filters = hitPredicates(window.filters ?? {});
   const sql = `
-    SELECT ${messageHitColumns}
+    SELECT ${messageHitColumns}, bm25(messages_fts) AS score
     ${messageHitJoins}
     WHERE messages_fts MATCH ?
     ${filters.where}
@@ -148,15 +148,15 @@ export const rankedMessageHitsPerThread = (
              ROW_NUMBER() OVER (PARTITION BY id ORDER BY score, message_id) AS rn
       FROM matched
     )
-    SELECT message_id FROM ranked
+    SELECT message_id, score FROM ranked
     WHERE rn = 1
     ORDER BY score, message_id
     LIMIT ?`)
-    .all(match, ...filters.params, window.limit) as {
-    message_id: number;
-  }[];
+    .all(match, ...filters.params, window.limit) as { message_id: number; score: number }[];
   if (best.length === 0) return [];
 
+  // The scores come from the ranking query: bm25() here would re-run the MATCH's
+  // statistics once per IN value.
   const ids = best.map((row) => row.message_id);
   const hits = db
     .query(`
@@ -164,11 +164,14 @@ export const rankedMessageHitsPerThread = (
     ${messageHitJoins}
     WHERE messages_fts MATCH ?
     AND messages_fts.rowid IN (${ids.map(() => "?").join(", ")})`)
-    .all(window.snippetTokens, match, ...ids) as RankedMessageHit[];
+    .all(window.snippetTokens, match, ...ids) as Omit<RankedMessageHit, "score">[];
   const byId = new Map(hits.map((hit) => [hit.message_id, hit]));
   // An index --rebuild between the two queries can change a kept row so it no
   // longer matches.
-  return ids.flatMap((id) => byId.get(id) ?? []);
+  return best.flatMap(({ message_id, score }) => {
+    const hit = byId.get(message_id);
+    return hit ? [{ ...hit, score }] : [];
+  });
 };
 
 // LEFT JOIN so a summary whose sessions rows are gone still returns its snippet.
@@ -180,7 +183,7 @@ export const rankedSummaryHits = (
 ): RankedHit[] =>
   db
     .query(
-      `SELECT ${rankedHitColumns("summaries_fts")}
+      `SELECT ${rankedHitColumns("summaries_fts")}, bm25(summaries_fts) AS score
        FROM summaries_fts
        JOIN summaries s ON s.rowid = summaries_fts.rowid
        LEFT JOIN threads t ON t.id = s.root_session_id

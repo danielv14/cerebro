@@ -1,58 +1,11 @@
 import type { Database } from "bun:sqlite";
 import {
   type RankedHit,
-  type RankedMessageHit,
-  rankedMessageHits,
+  rankedMessageHitsPerThread,
   rankedSummaryHits,
   toMatchQuery,
 } from "./fts.ts";
 import { attachThreadIdentity, type ThreadIdentity, threadOpeningPrompt } from "./thread.ts";
-
-const bestHitPerThread = <T extends { id: string }>(hits: T[], rank: (hit: T) => number): T[] => {
-  const byThread = new Map<string, { hit: T; rank: number }>();
-  hits.forEach((hit) => {
-    const hitRank = rank(hit);
-    const existing = byThread.get(hit.id);
-    if (!existing || hitRank < existing.rank) byThread.set(hit.id, { hit, rank: hitRank });
-  });
-  return [...byThread.values()].sort((a, b) => a.rank - b.rank).map((entry) => entry.hit);
-};
-
-const WINDOW_GROWTH = 4;
-const WINDOW_ROUNDS = 3;
-
-export interface DedupedWindow<T> {
-  fetch: (size: number) => T[];
-  targetThreads: number;
-  minRows: number;
-  rowsPerThread: number;
-  grow?: boolean;
-  rank: (hit: T) => number;
-}
-
-export const dedupedHitWindow = <T extends { id: string }>({
-  fetch,
-  targetThreads,
-  minRows,
-  rowsPerThread,
-  grow = true,
-  rank,
-}: DedupedWindow<T>): T[] => {
-  const rounds = grow ? WINDOW_ROUNDS : 0;
-  let size = Math.max(minRows, targetThreads * rowsPerThread);
-  let rows = fetch(size);
-  let kept = bestHitPerThread(rows, rank);
-  for (
-    let round = 0;
-    round < rounds && kept.length < targetThreads && rows.length >= size;
-    round++
-  ) {
-    size *= WINDOW_GROWTH;
-    rows = fetch(size);
-    kept = bestHitPerThread(rows, rank);
-  }
-  return kept;
-};
 
 // bm25 is negative (lower = better); a decay factor in (0,1] shrinks an old hit's
 // magnitude toward 0, ranking it worse.
@@ -78,9 +31,8 @@ const repoBoost = (hit: RankedHit, repoKey: string | null): number =>
 
 const DEFAULT_RELEVANT_LIMIT = 3;
 
-// Sized per thread, not flat: one chatty thread otherwise owns the whole window.
-const RAW_WINDOW_MIN_ROWS = 80;
-const RAW_WINDOW_ROWS_PER_ROOT = 20;
+const RAW_WINDOW_MIN_THREADS = 80;
+const RAW_WINDOW_THREADS_PER_RESULT = 20;
 
 export interface RelevantThread extends ThreadIdentity {
   snippet: string;
@@ -101,38 +53,25 @@ export const relevantThreads = (
   // Insertion order is the final order and a root is only added once, so the
   // summary tier always outranks the raw tier for the same thread.
   const chosen = new Map<string, { snippet: string; fromSummary: boolean }>();
+  const rankOf = (hit: RankedHit): number =>
+    decayedRank(hit.score, hit.last_ts, now, repoBoost(hit, scope.repoKey ?? null));
   const choose = (hits: RankedHit[], fromSummary: boolean): void => {
-    for (const hit of hits) {
+    for (const hit of hits.sort((a, b) => rankOf(a) - rankOf(b))) {
       if (chosen.size >= limit) return;
       if (!chosen.has(hit.id)) chosen.set(hit.id, { snippet: hit.snippet, fromSummary });
     }
   };
-  const rankOf = (hit: RankedHit): number =>
-    decayedRank(hit.score, hit.last_ts, now, repoBoost(hit, scope.repoKey ?? null));
-
   const summaryHits = rankedSummaryHits(db, match, Math.max(limit * 4, 12), 10);
-  choose(
-    summaryHits.sort((a, b) => rankOf(a) - rankOf(b)),
-    true,
-  );
+  choose(summaryHits, true);
 
   if (chosen.size < limit) {
-    const fetchWindow = (windowSize: number): RankedMessageHit[] =>
-      rankedMessageHits(db, match, { limit: windowSize, snippetTokens: 10 });
-
-    // Deduped on this tier's own rank (not bm25) so the kept hit is the one the
-    // decay and boost actually rank on; target the full limit because these
-    // roots may overlap the summary tier's. Growth stays off at the default
-    // limit: this runs on a latency path.
-    const kept = dedupedHitWindow({
-      fetch: fetchWindow,
-      targetThreads: limit,
-      minRows: RAW_WINDOW_MIN_ROWS,
-      rowsPerThread: RAW_WINDOW_ROWS_PER_ROOT,
-      grow: limit > DEFAULT_RELEVANT_LIMIT,
-      rank: rankOf,
+    // Decay and boost read only thread-level columns, so they scale every hit in a
+    // thread alike: the thread's best bm25 hit is also its best ranked hit.
+    const rawHits = rankedMessageHitsPerThread(db, match, {
+      limit: Math.max(RAW_WINDOW_MIN_THREADS, limit * RAW_WINDOW_THREADS_PER_RESULT),
+      snippetTokens: 10,
     });
-    choose(kept, false);
+    choose(rawHits, false);
   }
 
   const hits = [...chosen.entries()].map(([id, info]) => ({ id, ...info }));
