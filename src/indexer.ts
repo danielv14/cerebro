@@ -5,11 +5,13 @@ import { createGitResolver, type GitResolver } from "./git.ts";
 import { repoKey, settleRepoKeys } from "./repo.ts";
 import {
   cursorWriter,
-  eachIndexableFile,
-  fileVerdict,
+  eachFileOutcome,
+  emptyTally,
+  type FileTally,
   type IndexMode,
   orphanedCursorPaths,
   pruneCursors,
+  tallyOutcome,
 } from "./scan.ts";
 import type { SessionFile, SourceAdapter } from "./sources/adapter.ts";
 import { adapterFor, discoverAllSessionFiles } from "./sources/registry.ts";
@@ -257,10 +259,9 @@ const reconcilePresence = (db: Database, files: SessionFile[]): void => {
   pruneCursors(db, orphans);
 };
 
-export interface IndexResult {
+export interface IndexResult extends FileTally {
   newMessages: number;
   filesScanned: number;
-  filesIndexed: number;
   relinked: boolean;
 }
 
@@ -271,6 +272,11 @@ export interface IndexOptions {
   onSkip?: (line: string) => void;
 }
 
+const classifierFor =
+  (adapters: SourceAdapter[]) =>
+  (file: SessionFile): SourceAdapter["classifyLines"] =>
+    adapterFor(file.provider, adapters).classifyLines;
+
 export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
   const mode = opts.mode ?? "incremental";
 
@@ -279,39 +285,36 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
   const resolveGit = opts.resolveGit ?? createGitResolver();
   const files = discoverAllSessionFiles(adapters);
   const saveCursor = cursorWriter(db);
+  const classifyFor = classifierFor(adapters);
+  const tally = emptyTally();
 
-  let filesIndexed = 0;
-  eachIndexableFile(
+  eachFileOutcome(
     db,
     files,
     mode,
-    (scanned) => {
-      const { file, lines, cursor, plan } = scanned;
-      const classify = adapterFor(file.provider, adapters).classifyLines;
-      const verdict = fileVerdict(scanned, classify);
-      // A mid-write file still gets its cursor saved (the dry run only counts it):
-      // recording the new mtime lets a touched-but-unchanged file settle to
-      // "unchanged".
-      const tx = db.transaction((): boolean => {
-        saveCursor(file, cursor, verdict === "digest");
-        if (verdict !== "ingest") return false;
-        const meta = ingestLines(db, file, lines, classify, mode === "rebuild");
-        if (file.kind === "subagent") touchParentSession(db, file.sessionId, meta);
-        else upsertSession(db, meta, resolveGit, plan.start === 0);
-        return true;
-      });
-      if (tx()) filesIndexed++;
+    classifyFor,
+    (outcome) => {
+      const { scanned } = outcome;
+      if (scanned) {
+        const { file, lines, cursor } = scanned;
+        db.transaction(() => {
+          saveCursor(file, cursor, outcome.kind === "not-indexable");
+          if (outcome.kind !== "ingest") return;
+          const meta = ingestLines(db, file, lines, classifyFor(file), mode === "rebuild");
+          if (file.kind === "subagent") touchParentSession(db, file.sessionId, meta);
+          else upsertSession(db, meta, resolveGit, scanned.plan.start === 0);
+        })();
+      }
+      tallyOutcome(tally, outcome, mode);
     },
-    {
-      onError: (file, error) => opts.onSkip?.(`cerebro: skipped ${file.path}: ${error.message}`),
-    },
+    (file, error) => opts.onSkip?.(`cerebro: skipped ${file.path}: ${error.message}`),
   );
 
   // Unconditional: a source file can vanish without anything being indexed.
   reconcilePresence(db, files);
-  // Gated on filesIndexed, not the message delta: a file can contribute only
+  // Gated on files read, not the message delta: a file can contribute only
   // title events, and a no-op run must stay O(files discovered).
-  const relinked = filesIndexed > 0;
+  const relinked = tally.filesToRead > 0;
   if (relinked) {
     db.transaction(() => {
       relinkThreads(db);
@@ -321,7 +324,7 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
   }
 
   const after = count(db, "SELECT COUNT(*) AS c FROM messages");
-  return { newMessages: after - before, filesScanned: files.length, filesIndexed, relinked };
+  return { ...tally, newMessages: after - before, filesScanned: files.length, relinked };
 };
 
 const countMessages = (lines: string[], classify: SourceAdapter["classifyLines"]): number => {
@@ -332,16 +335,9 @@ const countMessages = (lines: string[], classify: SourceAdapter["classifyLines"]
   return count;
 };
 
-export interface DryRunResult {
+export interface DryRunResult extends FileTally {
   mode: IndexMode;
   filesScanned: number;
-  filesToRead: number;
-  newFiles: number;
-  grownFiles: number;
-  truncatedFiles: number;
-  unchangedFiles: number;
-  pendingFiles: number;
-  skippedFiles: number;
   newBytes: number;
   candidateMessages: number;
 }
@@ -352,56 +348,22 @@ export const dryRunIndex = (
   mode: IndexMode = "incremental",
 ): DryRunResult => {
   const files = discoverAllSessionFiles(adapters);
-
+  const classifyFor = classifierFor(adapters);
   const result: DryRunResult = {
+    ...emptyTally(),
     mode,
     filesScanned: files.length,
-    filesToRead: 0,
-    newFiles: 0,
-    grownFiles: 0,
-    truncatedFiles: 0,
-    unchangedFiles: 0,
-    pendingFiles: 0,
-    skippedFiles: 0,
     newBytes: 0,
     candidateMessages: 0,
   };
 
-  eachIndexableFile(
-    db,
-    files,
-    mode,
-    (scanned) => {
-      const { file, plan, lines, cursor } = scanned;
-      const classify = adapterFor(file.provider, adapters).classifyLines;
-      const verdict = fileVerdict(scanned, classify);
-      if (verdict === "nothing-new") {
-        const fullyIndexed = plan.start > 0 && plan.start === file.size;
-        if (fullyIndexed) result.unchangedFiles++;
-        else result.pendingFiles++;
-        return;
-      }
-      if (verdict === "digest") {
-        result.skippedFiles++;
-        return;
-      }
-
-      if (mode === "incremental") {
-        if (plan.status === "new") result.newFiles++;
-        else if (plan.status === "truncated") result.truncatedFiles++;
-        else result.grownFiles++;
-      }
-      result.filesToRead++;
-      result.newBytes += cursor - plan.start;
-      result.candidateMessages += countMessages(lines, classify);
-    },
-    {
-      onUnread: ({ status }) => {
-        if (status === "skipped") result.skippedFiles++;
-        else result.unchangedFiles++;
-      },
-    },
-  );
+  eachFileOutcome(db, files, mode, classifyFor, (outcome) => {
+    tallyOutcome(result, outcome, mode);
+    if (outcome.kind !== "ingest") return;
+    const { file, plan, lines, cursor } = outcome.scanned;
+    result.newBytes += cursor - plan.start;
+    result.candidateMessages += countMessages(lines, classifyFor(file));
+  });
 
   return result;
 };

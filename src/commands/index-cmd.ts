@@ -6,12 +6,12 @@ import { defineCommand } from "./command.ts";
 
 export const indexResult = (result: IndexResult): string[] => [
   `Indexed ${result.newMessages} new message(s) ` +
-    `(${result.filesIndexed}/${result.filesScanned} files touched).`,
+    `(${result.filesToRead}/${result.filesScanned} files touched).`,
 ];
 
 export const rebuildResult = (result: IndexResult): string[] => [
   `Rebuilt from disk: ${result.newMessages} net-new message(s), stored texts re-flattened ` +
-    `(${result.filesIndexed}/${result.filesScanned} files read; messages from deleted sources kept).`,
+    `(${result.filesToRead}/${result.filesScanned} files read; messages from deleted sources kept).`,
 ];
 
 const note = (files: number, label: string): string => (files > 0 ? `, ${files} ${label}` : "");

@@ -160,17 +160,85 @@ export const pruneCursors = (db: Database, paths: string[]): void => {
   })();
 };
 
+// What one file amounts to in a run. A scanned outcome carries the read, whose
+// cursor the real run saves even when it ingests nothing: recording the new mtime
+// lets a touched-but-unchanged file settle to "unchanged".
+export type FileOutcome =
+  | { kind: "unchanged"; scanned?: ScannedFile }
+  | { kind: "pending"; scanned: ScannedFile }
+  | { kind: "not-indexable"; scanned?: ScannedFile }
+  | { kind: "ingest"; scanned: ScannedFile };
+
+const scannedOutcome = (
+  scanned: ScannedFile,
+  classify: SourceAdapter["classifyLines"],
+): FileOutcome => {
+  const { file, plan } = scanned;
+  switch (fileVerdict(scanned, classify)) {
+    case "digest":
+      return { kind: "not-indexable", scanned };
+    case "nothing-new":
+      return plan.start > 0 && plan.start === file.size
+        ? { kind: "unchanged", scanned }
+        : { kind: "pending", scanned };
+    case "ingest":
+      return { kind: "ingest", scanned };
+  }
+};
+
+export interface FileTally {
+  filesToRead: number;
+  newFiles: number;
+  grownFiles: number;
+  truncatedFiles: number;
+  unchangedFiles: number;
+  pendingFiles: number;
+  skippedFiles: number;
+}
+
+export const emptyTally = (): FileTally => ({
+  filesToRead: 0,
+  newFiles: 0,
+  grownFiles: 0,
+  truncatedFiles: 0,
+  unchangedFiles: 0,
+  pendingFiles: 0,
+  skippedFiles: 0,
+});
+
+// new/grown/truncated describe an incremental read only: --full and --rebuild read
+// every file from byte 0 whatever its cursor says.
+export const tallyOutcome = (tally: FileTally, outcome: FileOutcome, mode: IndexMode): void => {
+  switch (outcome.kind) {
+    case "unchanged":
+      tally.unchangedFiles++;
+      return;
+    case "pending":
+      tally.pendingFiles++;
+      return;
+    case "not-indexable":
+      tally.skippedFiles++;
+      return;
+    case "ingest": {
+      tally.filesToRead++;
+      if (mode !== "incremental") return;
+      const { status } = outcome.scanned.plan;
+      if (status === "new") tally.newFiles++;
+      else if (status === "truncated") tally.truncatedFiles++;
+      else tally.grownFiles++;
+    }
+  }
+};
+
 // Without `onError` a per-file failure propagates, which is what the dry run
 // wants; runIndex passes one so a bad file cannot abort the whole run.
-export const eachIndexableFile = (
+export const eachFileOutcome = (
   db: Database,
   files: SessionFile[],
   mode: IndexMode,
-  handle: (scanned: ScannedFile) => void,
-  opts: {
-    onUnread?: (plan: FileReadPlan) => void;
-    onError?: (file: SessionFile, error: Error) => void;
-  } = {},
+  classifyFor: (file: SessionFile) => SourceAdapter["classifyLines"],
+  handle: (outcome: FileOutcome) => void,
+  onError?: (file: SessionFile, error: Error) => void,
 ): void => {
   const getState = db.query(
     "SELECT bytes_indexed, mtime_ms, is_digest FROM index_state WHERE source_file = ?",
@@ -181,17 +249,17 @@ export const eachIndexableFile = (
 
     const plan = planFileRead(state, file, mode);
     if (!plan.shouldRead) {
-      opts.onUnread?.(plan);
+      handle({ kind: plan.status === "skipped" ? "not-indexable" : "unchanged" });
       continue;
     }
 
     try {
       const buf = readRange(file.path, plan.start, file.size);
       const { lines, cursor } = splitBuffer(buf, plan.start);
-      handle({ file, plan, lines, cursor });
+      handle(scannedOutcome({ file, plan, lines, cursor }, classifyFor(file)));
     } catch (error) {
-      if (!opts.onError) throw error;
-      opts.onError(file, error as Error);
+      if (!onError) throw error;
+      onError(file, error as Error);
     }
   }
 };
