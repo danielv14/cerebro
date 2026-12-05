@@ -153,9 +153,10 @@ write of the cursor table lives here (load, `cursorWriter`, `pruneCursors`,
 `countCursors`), and the `Cursor` row shape is declared once.
 `runIndex` and `dryRunIndex` both consume this module, which is what makes
 invariant #2 structural: there is one splitter (`splitBuffer`), one read plan
-(`planFileRead`), one discover-state-plan-read-split walk
-(`eachIndexableFile`), and one per-file verdict (`fileVerdict`: digest, nothing
-new, or ingest) that both callers act on. The per-file cursor is a byte offset, so reads work on
+(`planFileRead`), and one walk (`eachFileOutcome`) that hands both callers the
+same per-file outcome: unchanged, pending (empty or mid-write), not indexable
+(digest), or ingest. Both tally outcomes through `tallyOutcome`, so the real
+run's file counts and the dry run's are one computation. The per-file cursor is a byte offset, so reads work on
 bytes (invariant #1), and `splitBuffer` only advances past a trailing newline or
 a final unterminated line that parses as JSON; an unparseable tail is a mid-write
 line left for the next run.

@@ -269,7 +269,7 @@ describe("indexing through a second source adapter", () => {
 
     const real = runIndex(db, { adapters });
     expect(real.newMessages).toBe(plan.candidateMessages);
-    expect(real.filesIndexed).toBe(plan.filesToRead);
+    expect(real.filesToRead).toBe(plan.filesToRead);
 
     const after = dryRunIndex(db, adapters);
     expect(after.filesToRead).toBe(0);

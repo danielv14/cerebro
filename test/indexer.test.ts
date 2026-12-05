@@ -298,7 +298,7 @@ describe("runIndex", () => {
     expect(runIndex(db, { adapters: env.adapters }).relinked).toBe(true);
 
     const second = runIndex(db, { adapters: env.adapters });
-    expect(second.filesIndexed).toBe(0);
+    expect(second.filesToRead).toBe(0);
     expect(second.relinked).toBe(false);
     const resume = db
       .query("SELECT parent_session_id, root_session_id FROM sessions WHERE session_id='RESUME'")
@@ -317,7 +317,7 @@ describe("runIndex", () => {
       userMsg("RESUME", "u2", "continue", { parentUuid: "a1", timestamp: ts(2) }),
     ]);
     const second = runIndex(db, { adapters: env.adapters });
-    expect(second.filesIndexed).toBe(1);
+    expect(second.filesToRead).toBe(1);
     expect(second.relinked).toBe(true);
     const resume = db
       .query("SELECT parent_session_id, root_session_id FROM sessions WHERE session_id='RESUME'")
@@ -602,7 +602,7 @@ describe("runIndex", () => {
     expect(db.query("SELECT COUNT(*) AS c FROM messages WHERE session_id='DIG'").get()).toEqual({
       c: 0,
     });
-    expect(runIndex(db, { adapters: env.adapters }).filesIndexed).toBe(0);
+    expect(runIndex(db, { adapters: env.adapters }).filesToRead).toBe(0);
   });
 
   test("a digest transcript that grows after detection stays excluded (#42)", () => {
@@ -735,7 +735,7 @@ describe("runIndex", () => {
 
     expect(countMessages(db)).toBe(1);
     expect(result.filesScanned).toBe(2);
-    expect(result.filesIndexed).toBe(1);
+    expect(result.filesToRead).toBe(1);
     expect(skips).toHaveLength(1);
     expect(skips[0]).toContain("skipped");
     expect(skips[0]).toContain(badPath);
@@ -857,9 +857,9 @@ describe("dryRunIndex", () => {
     const plan = dryRunIndex(db, env.adapters);
     const real = runIndex(db, { adapters: env.adapters });
 
-    expect(plan.filesToRead).toBe(real.filesIndexed);
+    expect(plan.filesToRead).toBe(real.filesToRead);
     expect(plan.filesScanned).toBe(real.filesScanned);
-    expect(real.filesIndexed).toBe(0);
+    expect(real.filesToRead).toBe(0);
     expect(real.relinked).toBe(false);
     expect(
       plan.newFiles +
@@ -871,5 +871,53 @@ describe("dryRunIndex", () => {
     ).toBe(plan.filesScanned);
     expect(plan.pendingFiles).toBe(1);
     expect(plan.skippedFiles).toBe(1);
+  });
+
+  test("a dry run's file tally equals the real run's on a mixed tree", () => {
+    writeSession(env.projects, "-repo", "DIG", [userMsg("DIG", "d1", DIGEST_PROMPT)]);
+    const grown = writeSession(env.projects, "-repo", "GROW", [userMsg("GROW", "g1", "first")]);
+    const partial = writeSession(env.projects, "-repo", "MID", [userMsg("MID", "m1", "first")]);
+    writeSession(env.projects, "-repo", "SAME", [userMsg("SAME", "s1", "steady")]);
+    runIndex(db, { adapters: env.adapters });
+    appendRaw(grown, `${JSON.stringify(userMsg("GROW", "g2", "second", { parentUuid: "g1" }))}\n`);
+    appendRaw(partial, '{"type":"user","uuid":"m2",');
+    writeSession(env.projects, "-repo", "NEW", [userMsg("NEW", "n1", "fresh")]);
+
+    const { mode, filesScanned, newBytes, candidateMessages, ...planned } = dryRunIndex(
+      db,
+      env.adapters,
+    );
+    const { newMessages, relinked, ...real } = runIndex(db, { adapters: env.adapters });
+
+    expect(real).toEqual({ ...planned, filesScanned });
+    expect(planned).toMatchObject({
+      filesToRead: 2,
+      newFiles: 1,
+      grownFiles: 1,
+      pendingFiles: 1,
+      skippedFiles: 1,
+      unchangedFiles: 1,
+    });
+    expect(newMessages).toBe(candidateMessages);
+  });
+
+  test("a --full dry run's file tally equals the real --full run's", () => {
+    writeSession(env.projects, "-repo", "DIG", [userMsg("DIG", "d1", DIGEST_PROMPT)]);
+    writeSession(env.projects, "-repo", "SAME", [userMsg("SAME", "s1", "steady")]);
+    runIndex(db, { adapters: env.adapters });
+    writeSession(env.projects, "-repo", "NEW", [userMsg("NEW", "n1", "fresh")]);
+
+    const { mode, filesScanned, newBytes, candidateMessages, ...planned } = dryRunIndex(
+      db,
+      env.adapters,
+      "full",
+    );
+    const { newMessages, relinked, ...real } = runIndex(db, {
+      adapters: env.adapters,
+      mode: "full",
+    });
+
+    expect(real).toEqual({ ...planned, filesScanned });
+    expect(planned).toMatchObject({ filesToRead: 2, skippedFiles: 1, newFiles: 0 });
   });
 });
