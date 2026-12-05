@@ -160,9 +160,6 @@ export const pruneCursors = (db: Database, paths: string[]): void => {
   })();
 };
 
-// What one file amounts to in a run. A scanned outcome carries the read, whose
-// cursor the real run saves even when it ingests nothing: recording the new mtime
-// lets a touched-but-unchanged file settle to "unchanged".
 export type FileOutcome =
   | { kind: "unchanged"; scanned?: ScannedFile }
   | { kind: "pending"; scanned: ScannedFile }

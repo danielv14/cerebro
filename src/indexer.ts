@@ -295,6 +295,8 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
     classifyFor,
     (outcome) => {
       const { scanned } = outcome;
+      // Every read saves its cursor, even one that ingests nothing: recording the
+      // new mtime lets a touched-but-unchanged file settle to "unchanged".
       if (scanned) {
         const { file, lines, cursor } = scanned;
         db.transaction(() => {
@@ -312,7 +314,7 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
 
   // Unconditional: a source file can vanish without anything being indexed.
   reconcilePresence(db, files);
-  // Gated on files read, not the message delta: a file can contribute only
+  // Gated on files ingested, not the message delta: a file can contribute only
   // title events, and a no-op run must stay O(files discovered).
   const relinked = tally.filesToRead > 0;
   if (relinked) {

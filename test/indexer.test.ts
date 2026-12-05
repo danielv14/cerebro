@@ -900,4 +900,24 @@ describe("dryRunIndex", () => {
     });
     expect(newMessages).toBe(candidateMessages);
   });
+
+  test("a --full dry run's file tally equals the real --full run's", () => {
+    writeSession(env.projects, "-repo", "DIG", [userMsg("DIG", "d1", DIGEST_PROMPT)]);
+    writeSession(env.projects, "-repo", "SAME", [userMsg("SAME", "s1", "steady")]);
+    runIndex(db, { adapters: env.adapters });
+    writeSession(env.projects, "-repo", "NEW", [userMsg("NEW", "n1", "fresh")]);
+
+    const { mode, filesScanned, newBytes, candidateMessages, ...planned } = dryRunIndex(
+      db,
+      env.adapters,
+      "full",
+    );
+    const { newMessages, relinked, ...real } = runIndex(db, {
+      adapters: env.adapters,
+      mode: "full",
+    });
+
+    expect(real).toEqual({ ...planned, filesScanned });
+    expect(planned).toMatchObject({ filesToRead: 2, skippedFiles: 1, newFiles: 0 });
+  });
 });
