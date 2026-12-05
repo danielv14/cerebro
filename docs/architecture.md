@@ -348,16 +348,20 @@ adding a rollup column is a one-file change here plus a `SCHEMA_VERSION` bump.
 
 `RankedHit` is the one declared shape both relevance tiers rank against: thread
 id, snippet, bm25 score, and the rollup columns the ranking reads
-(`last_ts`, `repo_key`). `rankedMessageHits` produces the message-FTS one and
-`rankedSummaryHits` the summary-FTS one, both here, and both take those columns
-from `rankedHitColumns`. They stay two queries because the two FTS tables differ,
-but the hit shape is declared once.
+(`last_ts`, `repo_key`). `rankedMessageHitsPerThread` (and `rankedMessageHits`, for
+`search --all`) produces the message-FTS one and `rankedSummaryHits` the
+summary-FTS one. All take the non-score columns from `rankedHitColumns` and
+select the score themselves, since the snippet query must not compute it. The
+queries stay separate because the two FTS tables differ, but the hit shape is
+declared once.
 
 `search` and `relevantThreads` used to carry their own copy of the
 FTS-join-sessions-join-rollup query and their own spelling of "best hit per
 thread", and the two repeatedly disagreed about the same thread. The join and
-the hit filters live here once. Each caller dedupes on its own rank: `search` on
-bm25 inside SQL, `relevant` on its decayed rank in `dedupedHitWindow`.
+the hit filters live here once, and so does "best hit per thread":
+`rankedMessageHitsPerThread` serves both. `relevant` can rank on bm25 there
+because its decay and boost read only thread-level columns, so they scale every
+hit in a thread alike and never change which one is the thread's best.
 
 - `escapeLike` (in `src/like.ts`) escapes user-supplied LIKE fragments; every
   LIKE built from user input pairs it with an explicit `ESCAPE '\'`.
@@ -381,12 +385,14 @@ bm25 inside SQL, `relevant` on its decayed rank in `dedupedHitWindow`.
   fails the command instead of reading as "no results". `relevant` and `digest
   search` need no fallback at all: `toMatchQuery` quotes every token, so their
   MATCH is always valid syntax.
-- `rankedMessageHitsPerThread` is `search`'s best hit per thread in one ranking
+- `rankedMessageHitsPerThread` is the best hit per thread in one ranking
   query: a `MATERIALIZED` CTE computes `bm25()` per match (it cannot be called
   inside a window function), `ROW_NUMBER() OVER (PARTITION BY root ...)` keeps the
   best row per thread, and a second query computes snippets for the kept rows
-  only. It replaced a top-N window that re-ran the whole query up to three times
-  with a 4x larger window whenever one long thread owned the top matches.
+  only. That query carries the ranking query's scores instead of calling
+  `bm25()`: with a `rowid IN (...)` constraint FTS5 runs the MATCH once per id,
+  and `bm25()` recomputes its statistics on each.
+
 ## Search (`src/search.ts`)
 
 `search` owns the command's result shape and no SQL at all: it names
@@ -477,17 +483,11 @@ a much stronger cross-repo match stays reachable. The boost needs an explicit
 `--cwd`: `relevant` does not adopt the invoking directory, so a manual call ranks
 the same wherever it is typed.
 
-The raw tier's window (`dedupedHitWindow`) is deduped on the tier's own
-decayed-and-boosted rank (not on bm25), so the hit kept per thread is the one it
-actually ranks on. It fetches `max(minRows, targetThreads * rowsPerThread)` top
-rows and grows the window geometrically (x4, up to 3 rounds) only when it was
-exhausted, meaning fewer distinct threads than asked for AND a full window came
-back. Growth re-fetches one deep window rather than paging: `ORDER BY bm25 LIMIT
-n` uses a bounded top-N sorter, so a deeper n is nearly free while every extra
-page re-ranks the whole match set. Growth is off at the default limit of 3: the
-first window holds far more than three threads unless the archive has barely any
-matches at all, and that is the one case a deeper fetch cannot fix. A caller that
-raises `--limit` has traded latency for coverage and gets the growth rounds.
+The raw tier takes the best hit of each of the top
+`max(80, 20 x limit)` threads by bm25, then sorts them by decayed-and-boosted
+rank. Counting threads rather than rows means one chatty thread cannot crowd the
+others out of the window (#141), and the window is wide enough for the decay and
+the boost to lift a thread past several with a better bm25.
 
 ## Digest (`src/digest/`)
 

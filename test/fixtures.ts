@@ -95,7 +95,7 @@ export const assistantMsg = (
 });
 
 // Count the queries a call issues whose SQL contains `fragment`, so a test can pin
-// how many over-fetch rounds the window ran or that a batch hydrated once. Wrapping
+// how many ranking queries a call ran or that a batch hydrated once. Wrapping
 // db.query is the only seam for either: both policies are internal on purpose and
 // neither count is in the result.
 export const countQueriesMatching = (db: Database, fragment: string, run: () => void): number => {

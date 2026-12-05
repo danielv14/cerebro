@@ -76,9 +76,9 @@ describe("search and relevant agree on thread rollup metadata (#119/#127)", () =
     expect(relevantThreads(db, "limiter", 20)).toHaveLength(20);
   });
 
-  test("relevant stays on one fetch at its default limit (#141)", () => {
-    // CHATTY matches strongly 200 times, so it owns the whole first 80-row window and BURIED only
-    // surfaces from a deeper fetch.
+  test("relevant finds a thread buried under a chatty one in one ranking query (#141)", () => {
+    // CHATTY's 200 strong matches outnumber the 80-thread floor, so a row-counted
+    // window would hold nothing else.
     writeSession(
       env.projects,
       "-repo",
@@ -99,13 +99,8 @@ describe("search and relevant agree on thread rollup metadata (#119/#127)", () =
     const queries = countQueriesMatching(db, "messages_fts MATCH", () => {
       threads = relevantThreads(db, "limiter").map((thread) => thread.id);
     });
-    expect(threads).toEqual(["CHATTY"]);
-    expect(queries).toBe(1);
-
-    expect(
-      relevantThreads(db, "limiter", 4)
-        .map((thread) => thread.id)
-        .sort(),
-    ).toEqual(["BURIED", "CHATTY"]);
+    expect(threads).toEqual(["CHATTY", "BURIED"]);
+    // The ranking query, then the snippets for the kept rows.
+    expect(queries).toBe(2);
   });
 });
