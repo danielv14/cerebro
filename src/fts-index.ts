@@ -37,8 +37,11 @@ CREATE TRIGGER IF NOT EXISTS summaries_au AFTER UPDATE ON summaries BEGIN
 END;
 `;
 
-const isCorruption = (error: unknown): error is SQLiteError =>
-  error instanceof SQLiteError && error.code?.startsWith("SQLITE_CORRUPT") === true;
+// A prefix, because SQLite also reports extended codes such as SQLITE_CORRUPT_VTAB.
+const hasSqliteCode = (error: unknown, code: string): error is SQLiteError =>
+  error instanceof SQLiteError && error.code?.startsWith(code) === true;
+
+export const isBusy = (error: unknown): boolean => hasSqliteCode(error, "SQLITE_BUSY");
 
 // Rank 1 also compares the index with the table it covers; without it SQLite only
 // checks that the index agrees with itself.
@@ -47,7 +50,7 @@ export const ftsIndexDamage = (db: Database, index: FtsIndex): string | null => 
     db.run(`INSERT INTO ${index}(${index}, rank) VALUES('integrity-check', 1)`);
     return null;
   } catch (error) {
-    if (!isCorruption(error)) throw error;
+    if (!hasSqliteCode(error, "SQLITE_CORRUPT")) throw error;
     return error.message;
   }
 };

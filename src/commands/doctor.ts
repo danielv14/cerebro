@@ -40,16 +40,20 @@ export const doctorReport = (
       );
     }
   }
-  const failed = report.checks.filter((c) => c.status === "fail").length;
-  const warned = report.checks.filter((c) => c.status === "warn").length;
-  lines.push(
-    "",
+  const count = (status: Check["status"]): number =>
+    report.checks.filter((check) => check.status === status).length;
+  const failed = count("fail");
+  const warned = count("warn");
+  const unknown = count("unknown");
+  const verdict =
     failed > 0
-      ? `${failed} check(s) FAILED, ${warned} warning(s).`
-      : warned > 0
-        ? `All checks passed, ${warned} warning(s).`
-        : "All checks passed.",
-  );
+      ? `${failed} check(s) FAILED`
+      : unknown > 0
+        ? "No check failed"
+        : "All checks passed";
+  const warnings = failed > 0 || warned > 0 ? `, ${warned} warning(s)` : "";
+  const unchecked = unknown > 0 ? `, ${unknown} could not be checked` : "";
+  lines.push("", `${verdict}${warnings}${unchecked}.`);
   return lines;
 };
 
