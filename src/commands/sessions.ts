@@ -37,10 +37,11 @@ export const sessionsCommand = defineCommand({
       since: args.since,
       limit: args.limit,
     });
+    const filtered = args.project || args.branch || args.since;
     return {
       json: threads,
       lines: threads.length > 0 ? sessionsListing(threads) : [],
-      empty: "No sessions indexed yet. Run: cerebro index",
+      empty: filtered ? "No matching sessions." : "No sessions indexed yet. Run: cerebro index",
     };
   },
 });

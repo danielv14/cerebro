@@ -506,6 +506,19 @@ describe("runCli", () => {
     expect(digest.logs).toEqual(["No matching summaries."]);
   });
 
+  test.each([
+    ["--project", "zzyzx"],
+    ["--branch", "zzyzx"],
+    ["--since", "2099-01-01"],
+  ])("sessions %s that matches nothing does not claim the archive is empty (#293)", (...filter) => {
+    writeSession(env.projects, "-repo", "SESS", [
+      userMsg("SESS", "u1", "hello", { timestamp: ts(0) }),
+    ]);
+    const cap = makeIO();
+    cli(["sessions", ...filter], cap.io, seeded());
+    expect(cap.logs).toEqual(["No matching sessions."]);
+  });
+
   test("show --json returns the thread's messages (#54)", () => {
     writeSession(env.projects, "-repo", "SESS", [
       userMsg("SESS", "u1", "hello there", { timestamp: ts(0) }),
