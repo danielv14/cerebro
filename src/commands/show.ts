@@ -95,8 +95,9 @@ const options = {
 
 export const showCommand = defineCommand({
   options,
-  run: ({ db, args, rest }) => {
-    const root = resolveThread(db, rest[0], "show");
+  operand: { name: "session-id" },
+  run: ({ db, args, operand: id }) => {
+    const root = resolveThread(db, id);
     const messages = rootMessages(db, root);
 
     if (args.grep !== undefined) {

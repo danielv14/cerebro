@@ -37,8 +37,7 @@ export const resolveSession = (db: Database, idOrPrefix: string): string | null 
   return matches[0]!.session_id;
 };
 
-export const resolveThread = (db: Database, idArg: string | undefined, label: string): string => {
-  if (!idArg) throw new CliError(`${label}: missing <session-id>`);
+export const resolveThread = (db: Database, idArg: string): string => {
   const sessionId = resolveSession(db, idArg);
   if (!sessionId) throw new CliError(`No session matching "${idArg}".`);
   return rootOf(db, sessionId);

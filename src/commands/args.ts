@@ -128,3 +128,34 @@ export const readOptions = <T extends OptionTable>(
   }
   return values as OptionValues<T>;
 };
+
+export interface Operand {
+  name: string;
+  // Several words form one value, so a query needs no quotes.
+  words?: true;
+  optional?: true;
+}
+
+export type OperandValue<O extends Operand | undefined> = O extends Operand
+  ? O extends { optional: true }
+    ? string | undefined
+    : string
+  : undefined;
+
+export const readOperand = (
+  operand: Operand | undefined,
+  given: string[],
+  label: string,
+): string | undefined => {
+  const extra = operand?.words ? undefined : given[operand ? 1 : 0];
+  if (extra !== undefined) {
+    throw new CliError(
+      `Unexpected argument "${extra}" for \`cerebro ${label}\`. See cerebro --help.`,
+    );
+  }
+  const value = given.join(" ") || undefined;
+  if (operand && !operand.optional && value === undefined) {
+    throw new CliError(`${label}: missing <${operand.name}>`);
+  }
+  return value;
+};

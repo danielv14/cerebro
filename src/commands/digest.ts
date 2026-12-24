@@ -164,12 +164,14 @@ export const digestCommand: CommandGroup = {
 
     run: defineCommand({
       options: { stdin: flag() } satisfies OptionTable,
-      run: ({ db, args, rest, progress }) => {
-        const idArg = args.stdin ? parseSessionEndPayload(readStdin()) : rest[0];
-        if (args.stdin && !idArg) {
-          throw new CliError("digest run: no session_id in the payload on stdin");
+      operand: { name: "session-id", optional: true },
+      run: ({ db, args, operand, progress }) => {
+        if (args.stdin === (operand !== undefined)) {
+          throw new CliError("digest run: pass either <session-id> or --stdin");
         }
-        const outcome = runDigest(db, resolveThread(db, idArg ?? undefined, "digest run"), {
+        const id = operand ?? parseSessionEndPayload(readStdin());
+        if (!id) throw new CliError("digest run: no session_id in the payload on stdin");
+        const outcome = runDigest(db, resolveThread(db, id), {
           ...digestPipeline(digestConfigFromEnv()),
           onStart: (about) => progress(digestStartLine(about)),
         });
@@ -204,9 +206,8 @@ export const digestCommand: CommandGroup = {
 
     search: defineCommand({
       options: { limit: limitOption, json: flag() } satisfies OptionTable,
-      run: ({ db, args, rest }) => {
-        const query = rest.join(" ");
-        if (!query) throw new CliError("digest search: missing <query>");
+      operand: { name: "query", words: true },
+      run: ({ db, args, operand: query }) => {
         const hits = searchSummaries(db, query, args.limit);
         return {
           json: hits,
@@ -218,8 +219,9 @@ export const digestCommand: CommandGroup = {
 
     show: defineCommand({
       options: { json: flag() } satisfies OptionTable,
-      run: ({ db, rest }) => {
-        const root = resolveThread(db, rest[0], "digest show");
+      operand: { name: "session-id" },
+      run: ({ db, operand: id }) => {
+        const root = resolveThread(db, id);
         const summary = getSummary(db, root);
         return {
           json: summary,

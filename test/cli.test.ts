@@ -76,6 +76,20 @@ describe("option declarations", () => {
     );
   });
 
+  test("every command declares the operand it takes, if any", () => {
+    const operands = Object.fromEntries(
+      eachCommand(commands).flatMap(([label, { operand }]) => (operand ? [[label, operand]] : [])),
+    );
+    expect(operands).toEqual({
+      search: { name: "query", words: true },
+      relevant: { name: "prompt", words: true },
+      show: { name: "session-id" },
+      "digest run": { name: "session-id", optional: true },
+      "digest search": { name: "query", words: true },
+      "digest show": { name: "session-id" },
+    });
+  });
+
   test("version is the only command that runs without a database", () => {
     const dbLess = eachCommand(commands)
       .filter(([, command]) => !command.needsDb)
@@ -656,6 +670,34 @@ describe("runCli", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test.each([
+    [["sessions", "my-app"], 'Unexpected argument "my-app" for `cerebro sessions`'],
+    [["index", "full"], 'Unexpected argument "full" for `cerebro index`'],
+    [["backup", "/tmp/copy.sqlite"], 'Unexpected argument "/tmp/copy.sqlite" for `cerebro backup`'],
+    [["show", "SESS", "3..5"], 'Unexpected argument "3..5" for `cerebro show`'],
+    [["digest", "drain", "5"], 'Unexpected argument "5" for `cerebro digest drain`'],
+    [["version", "extra"], 'Unexpected argument "extra" for `cerebro version`'],
+    [["search"], "search: missing <query>"],
+    [["relevant", ""], "relevant: missing <prompt>"],
+    [["digest", "search"], "digest search: missing <query>"],
+    [["digest", "show"], "digest show: missing <session-id>"],
+    [["digest", "run"], "digest run: pass either <session-id> or --stdin"],
+    [["digest", "run", "SESS", "--stdin"], "digest run: pass either <session-id> or --stdin"],
+  ])("%j is refused before it does anything", (args, message) => {
+    const cap = makeIO();
+    cli(args, cap.io, memDb);
+    expect(cap.errs.join("\n")).toContain(message);
+    expect(cap.logs).toEqual([]);
+    expect(cap.exitCode).toBe(1);
+  });
+
+  test("a query of several words needs no quotes", () => {
+    writeSession(env.projects, "-repo", "SESS", [userMsg("SESS", "u1", "blue whale song")]);
+    const cap = makeIO();
+    cli(["search", "blue", "song"], cap.io, seeded());
+    expect(cap.logs[0]).toContain("SESS");
   });
 
   test("index exits 1 when the archive cannot be written", () => {

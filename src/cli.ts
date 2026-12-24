@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { parseArgs } from "node:util";
 import { buildStamp, buildStampLine } from "./build-stamp.ts";
-import { flag, type OptionTable, readOptions, text } from "./commands/args.ts";
+import { flag, type OptionTable, readOperand, readOptions, text } from "./commands/args.ts";
 import { backupCommand } from "./commands/backup.ts";
 import {
   type Command,
@@ -154,7 +154,7 @@ export const runCli = (
   }
 
   let command: Command;
-  let rest: string[];
+  let given: string[];
   let label: string;
   if (isGroup(node)) {
     const action = positionals[1];
@@ -164,11 +164,11 @@ export const runCli = (
       return;
     }
     command = sub;
-    rest = positionals.slice(2);
+    given = positionals.slice(2);
     label = `${name} ${action}`;
   } else {
     command = node;
-    rest = positionals.slice(1);
+    given = positionals.slice(1);
     label = name;
   }
 
@@ -182,7 +182,9 @@ export const runCli = (
 
   const now = env.now ?? Date.now();
   let commandArgs: Record<string, unknown>;
+  let operand: string | undefined;
   try {
+    operand = readOperand(command.operand, given, label);
     commandArgs = readOptions(command.options, values, now);
   } catch (error) {
     fail((error as Error).message);
@@ -195,7 +197,7 @@ export const runCli = (
   const adapters = env.adapters ?? sourceAdapters(claudeProjectsDir());
   const context: CommandContext<Record<string, unknown>> = {
     args: commandArgs,
-    rest,
+    operand,
     dbPath,
     now,
     cwd,
