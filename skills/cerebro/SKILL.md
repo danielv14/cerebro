@@ -349,9 +349,8 @@ Archive housekeeping. `backup` takes a consistent snapshot of the database
 an explicit target, `--keep N` prunes the oldest default-named backups beyond N.
 `maintain` optimizes the FTS indexes, rebuilds one that is damaged or out of step with the
 archive, refreshes the query planner's statistics and truncates the WAL file (the scheduled
-digest batch runs it automatically). You rarely
-need to run these yourself, but they are there when the user asks for a backup or the
-archive feels sluggish.
+digest batch runs it automatically). You rarely need to run these yourself, but they are
+there when the user asks for a backup or the archive feels sluggish.
 
 ```
 $ cerebro backup --keep 8

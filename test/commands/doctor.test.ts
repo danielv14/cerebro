@@ -88,23 +88,49 @@ describe("runDoctor", () => {
     expect(report.ok).toBe(false);
   });
 
-  test("only damage outside the search indexes calls for a backup", () => {
-    const remedyFor = (...messages: string[]): string | undefined => {
-      const real = db.query.bind(db);
-      db.query = ((sql: string) =>
-        sql === "PRAGMA quick_check"
-          ? { all: () => messages.map((quick_check) => ({ quick_check })) }
-          : real(sql)) as typeof db.query;
-      try {
-        return byKey(doctor(), "integrity").remedy;
-      } finally {
-        Reflect.deleteProperty(db, "query");
-      }
+  describe("with damage in the file", () => {
+    let path: string;
+
+    const damage = (table: string, overwrite: (page: Buffer) => void): void => {
+      const { rootpage } = db
+        .query("SELECT rootpage FROM sqlite_schema WHERE name = ?")
+        .get(table) as { rootpage: number };
+      const { page_size: size } = db.query("PRAGMA page_size").get() as { page_size: number };
+      db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      db.close();
+      const file = fs.readFileSync(path);
+      overwrite(file.subarray((rootpage - 1) * size, rootpage * size));
+      fs.writeFileSync(path, file);
+      db = openDb(path);
     };
-    const index = 'fts5: corruption found reading blob 1 from table "summaries_fts"';
-    expect(remedyFor(index)).toBe("cerebro maintain");
-    expect(remedyFor(index, "Tree 4 page 9: btreeInitPage() returns error code 11")).toContain(
-      "restore from a backup",
+    const remedies = (): (string | undefined)[] => {
+      const report = doctor();
+      return ["integrity", "fts:messages_fts"].map((key) => byKey(report, key).remedy);
+    };
+
+    beforeEach(() => {
+      db.close();
+      path = join(env.claudeRoot, "archive.sqlite");
+      db = openDb(path);
+      writeSession(env.projects, "-repo", "S", [userMsg("S", "u1", "banana")]);
+      runIndex(db, { adapters: env.adapters });
+    });
+
+    test("a garbled index entry points at maintain, never at a backup", () => {
+      damage("messages_fts_data", (page) =>
+        page.fill(0, page.indexOf("banana") - 6, page.indexOf("banana") - 2),
+      );
+      expect(remedies()).toEqual(["cerebro maintain", "cerebro maintain"]);
+    });
+
+    test.each(["messages", "messages_fts_data"])(
+      "a broken page in %s calls for a backup",
+      (table) => {
+        damage(table, (page) => page.fill(0xff));
+        const [integrity, index] = remedies();
+        expect(integrity).not.toBe("cerebro maintain");
+        expect(index).toContain("restore from a backup");
+      },
     );
   });
 

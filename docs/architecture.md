@@ -601,8 +601,9 @@ to when its input is unreadable, each check independently. `quick_check` is the
 default integrity form because `integrity_check` walks every page and is slow on a
 large archive. The search indexes (`src/fts-index.ts` owns their DDL, check and
 rebuild) are compared with the tables they cover, and damage there points at
-`maintain` rather than a backup, since an index is derived data. `--full` also
-reads every transcript through its adapter and lists the line kinds the indexer skips, with a count and a sample from each
+`maintain` rather than a backup as long as the file itself is sound, since an
+index is derived data. `--full` also reads every transcript through its adapter and
+lists the line kinds the indexer skips, with a count and a sample from each
 kind's longest text. That is how a new user-relevant event gets noticed: #223
 was 431 queued prompts dropped for months. It runs on demand rather than as a
 tally kept by the indexer, because a full scan costs a few seconds, needs no
