@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { type BuildStamp, buildStamp } from "./build-stamp.ts";
 import { count, SCHEMA_VERSION } from "./db.ts";
 import { summaryCoverage } from "./digest/stale.ts";
+import { FTS_INDEXES, type FtsIndex, ftsIndexDamage, namesFtsIndex } from "./fts-index.ts";
 import { countCursors, orphanedCursorPaths } from "./scan.ts";
 import type { SourceAdapter } from "./sources/adapter.ts";
 import { discoverAllSessionFiles } from "./sources/registry.ts";
@@ -61,6 +62,9 @@ export interface DoctorReport {
   ok: boolean;
 }
 
+const REBUILD_INDEXES = "cerebro maintain";
+const RESTORE_BACKUP = "restore from a backup (see docs/operations.md)";
+
 // quick_check by default: integrity_check walks every page and is slow on a large
 // archive.
 const integrityCheck = (db: Database, full: boolean): Check => {
@@ -71,19 +75,26 @@ const integrityCheck = (db: Database, full: boolean): Check => {
     const messages = rows.map((r) => Object.values(r)[0]).filter((v) => v && v !== "ok");
     return messages.length === 0
       ? check.ok(pragma)
-      : check.fail(messages.join("; "), "restore from a backup (see docs/operations.md)");
+      : check.fail(
+          messages.join("; "),
+          messages.every(namesFtsIndex) ? REBUILD_INDEXES : RESTORE_BACKUP,
+        );
   } catch (error) {
     return check.unknown((error as Error).message);
   }
 };
 
-const ftsCheck = (db: Database, table: string): Check => {
-  const check = defineCheck({ key: `fts:${table}`, group: "Database", label: table });
+// A rebuild reads the table and writes the index's own pages, so it only works while
+// the rest of the file is sound.
+const ftsCheck = (db: Database, index: FtsIndex, integrity: Check): Check => {
+  const check = defineCheck({ key: `fts:${index}`, group: "Database", label: index });
   try {
-    db.run(`INSERT INTO ${table}(${table}) VALUES('integrity-check')`);
-    return check.ok("ok");
+    const damage = ftsIndexDamage(db, index);
+    if (damage === null) return check.ok("ok");
+    const rebuildable = integrity.status === "ok" || integrity.remedy === REBUILD_INDEXES;
+    return check.fail(damage, rebuildable ? REBUILD_INDEXES : RESTORE_BACKUP);
   } catch (error) {
-    return check.fail((error as Error).message, "cerebro index --rebuild");
+    return check.fail((error as Error).message);
   }
 };
 
@@ -249,12 +260,12 @@ export interface DoctorOptions {
 export const runDoctor = (db: Database, dbPath: string, opts: DoctorOptions): DoctorReport => {
   const build = buildStamp();
   const full = opts.full ?? false;
+  const integrity = integrityCheck(db, full);
   const checks: Check[] = [
     deployedDrift(build, opts.deployedBinary),
     schemaCheck(db),
-    integrityCheck(db, full),
-    ftsCheck(db, "messages_fts"),
-    ftsCheck(db, "summaries_fts"),
+    integrity,
+    ...FTS_INDEXES.map((index) => ftsCheck(db, index, integrity)),
     walSize(dbPath),
     orphanedCursors(db, opts.adapters),
     emptySessions(db),

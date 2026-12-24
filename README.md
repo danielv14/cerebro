@@ -52,7 +52,7 @@ cerebro doctor [--full]                     # read-only health report (docs/oper
                                             #   the line kinds the indexer skips
 cerebro version                             # build identity of this binary
 cerebro backup [--to <path>] [--keep N]     # snapshot the database (docs/operations.md)
-cerebro maintain                            # compact the search indexes and tidy the database
+cerebro maintain                            # compact (or repair) the search indexes, tidy the database
 cerebro digest <action>                     # curated session summaries (see "Curated summaries")
 ```
 

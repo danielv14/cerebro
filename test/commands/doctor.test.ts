@@ -74,6 +74,66 @@ describe("runDoctor", () => {
     expect(byKey(doctor({ full: true }), "integrity").detail).toBe("integrity_check");
   });
 
+  test("an index out of step with its table fails and points at maintain", () => {
+    writeSummary(db, "S", "a summary about bananas", "m", null);
+    db.run(
+      "INSERT INTO summaries_fts(summaries_fts, rowid, summary) SELECT 'delete', rowid, summary FROM summaries",
+    );
+    const report = doctor();
+    expect(byKey(report, "fts:summaries_fts")).toMatchObject({
+      status: "fail",
+      remedy: "cerebro maintain",
+    });
+    expect(byKey(report, "fts:messages_fts").status).toBe("ok");
+    expect(report.ok).toBe(false);
+  });
+
+  describe("with damage in the file", () => {
+    let path: string;
+
+    const damage = (table: string, overwrite: (page: Buffer) => void): void => {
+      const { rootpage } = db
+        .query("SELECT rootpage FROM sqlite_schema WHERE name = ?")
+        .get(table) as { rootpage: number };
+      const { page_size: size } = db.query("PRAGMA page_size").get() as { page_size: number };
+      db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      db.close();
+      const file = fs.readFileSync(path);
+      overwrite(file.subarray((rootpage - 1) * size, rootpage * size));
+      fs.writeFileSync(path, file);
+      db = openDb(path);
+    };
+    const remedies = (): (string | undefined)[] => {
+      const report = doctor();
+      return ["integrity", "fts:messages_fts"].map((key) => byKey(report, key).remedy);
+    };
+
+    beforeEach(() => {
+      db.close();
+      path = join(env.claudeRoot, "archive.sqlite");
+      db = openDb(path);
+      writeSession(env.projects, "-repo", "S", [userMsg("S", "u1", "banana")]);
+      runIndex(db, { adapters: env.adapters });
+    });
+
+    test("a garbled index entry points at maintain, never at a backup", () => {
+      damage("messages_fts_data", (page) =>
+        page.fill(0, page.indexOf("banana") - 6, page.indexOf("banana") - 2),
+      );
+      expect(remedies()).toEqual(["cerebro maintain", "cerebro maintain"]);
+    });
+
+    test.each(["messages", "messages_fts_data"])(
+      "a broken page in %s calls for a backup",
+      (table) => {
+        damage(table, (page) => page.fill(0xff));
+        const [integrity, index] = remedies();
+        expect(integrity).not.toBe("cerebro maintain");
+        expect(index).toContain("restore from a backup");
+      },
+    );
+  });
+
   test("a schema from another build is a hard failure, not a warning", () => {
     db.run(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
     const report = doctor();

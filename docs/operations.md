@@ -54,8 +54,16 @@ them onto the snapshot.
 ## Housekeeping
 
 `cerebro maintain` compacts the search indexes, refreshes SQLite's internal
-statistics, and trims the working files. The scheduled digest batch runs it
-automatically at the end of each run, so you rarely need it by hand.
+statistics, and trims the working files. It first checks each search index
+against the text it covers and rebuilds one that is damaged. The indexes are
+derived from the archive, so a rebuild keeps every message and covers sessions
+whose source files are gone, which `index --rebuild` cannot reach. A backup is
+only needed when `doctor` says so: when the database file itself is damaged,
+SQLite cannot rebuild an index in it. The check and a rebuild hold the write
+lock, so on a very large archive an `index` running at the same moment can
+fail with "database is locked"; the next run picks up what it missed. The
+scheduled digest batch runs it automatically at the end of each run, so you
+rarely need it by hand.
 
 ## Health checks
 
