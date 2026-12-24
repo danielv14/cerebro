@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DIGEST_PROMPT_SIGNATURE, wrapTranscript } from "../src/digest/signature.ts";
-import { fileVerdict, planFileRead, type ScannedFile, splitBuffer } from "../src/scan.ts";
+import { planFileRead, type ScannedFile, scannedOutcome, splitBuffer } from "../src/scan.ts";
 import type { SessionFile } from "../src/sources/adapter.ts";
 import { classifyLines } from "../src/sources/claude-code-jsonl.ts";
 import { userMsg } from "./fixtures.ts";
@@ -62,23 +62,23 @@ describe("planFileRead", () => {
       file(100),
       "incremental",
     );
-    expect(grown).toEqual({ start: 40, status: "skipped", shouldRead: false });
+    expect(grown).toEqual({ read: false, outcome: "not-indexable" });
     expect(
       planFileRead({ bytes_indexed: 40, mtime_ms: 1000, is_digest: 1 }, file(100), "full"),
-    ).toEqual({ start: 40, status: "skipped", shouldRead: false });
+    ).toEqual({ read: false, outcome: "not-indexable" });
   });
 
   test("rebuild re-reads a digest-flagged file from 0, so the guard can clear a wrong flag", () => {
     expect(
       planFileRead({ bytes_indexed: 40, mtime_ms: 1000, is_digest: 1 }, file(100), "rebuild"),
-    ).toEqual({ start: 0, status: "grown", shouldRead: true });
+    ).toEqual({ read: true, start: 0, change: null });
   });
 
   test("new file (no state) reads from 0", () => {
     expect(planFileRead(null, file(100), "incremental")).toEqual({
+      read: true,
       start: 0,
-      status: "new",
-      shouldRead: true,
+      change: "new",
     });
   });
 
@@ -88,7 +88,7 @@ describe("planFileRead", () => {
       file(100),
       "incremental",
     );
-    expect(plan).toEqual({ start: 40, status: "grown", shouldRead: true });
+    expect(plan).toEqual({ read: true, start: 40, change: "grown" });
   });
 
   test("truncated file (state.bytes > size) resets start to 0", () => {
@@ -97,7 +97,7 @@ describe("planFileRead", () => {
       file(100),
       "incremental",
     );
-    expect(plan).toEqual({ start: 0, status: "truncated", shouldRead: true });
+    expect(plan).toEqual({ read: true, start: 0, change: "truncated" });
   });
 
   test("unchanged file (bytes === size && mtime matches) is not read", () => {
@@ -106,7 +106,7 @@ describe("planFileRead", () => {
       file(100, 1000),
       "incremental",
     );
-    expect(plan).toEqual({ start: 100, status: "unchanged", shouldRead: false });
+    expect(plan).toEqual({ read: false, outcome: "unchanged" });
   });
 
   test("size matches but mtime differs -> should read (treated as grown)", () => {
@@ -115,7 +115,7 @@ describe("planFileRead", () => {
       file(100, 1000),
       "incremental",
     );
-    expect(plan).toEqual({ start: 100, status: "grown", shouldRead: true });
+    expect(plan).toEqual({ read: true, start: 100, change: "grown" });
   });
 
   test("full mode always reads from 0 and never short-circuits as unchanged", () => {
@@ -124,16 +124,12 @@ describe("planFileRead", () => {
       file(100, 1000),
       "full",
     );
-    expect(plan).toEqual({ start: 0, status: "grown", shouldRead: true });
-    expect(planFileRead(null, file(100), "full")).toEqual({
-      start: 0,
-      status: "new",
-      shouldRead: true,
-    });
+    expect(plan).toEqual({ read: true, start: 0, change: null });
+    expect(planFileRead(null, file(100), "full")).toEqual({ read: true, start: 0, change: null });
   });
 });
 
-describe("fileVerdict", () => {
+describe("scannedOutcome", () => {
   const session: SessionFile = {
     path: "/tmp/S.jsonl",
     kind: "session",
@@ -145,36 +141,39 @@ describe("fileVerdict", () => {
   };
   const scanned = (lines: unknown[], start = 0, file = session): ScannedFile => ({
     file,
-    plan: { start, status: start === 0 ? "new" : "grown", shouldRead: true },
+    start,
+    change: start === 0 ? "new" : "grown",
     lines: lines.map((line) => JSON.stringify(line)),
     cursor: start + (lines.length === 0 ? 0 : 50),
   });
 
-  test("a read with no complete line has nothing new", () => {
-    expect(fileVerdict(scanned([]), classifyLines)).toBe("nothing-new");
+  test("a read with no complete line is pending", () => {
+    expect(scannedOutcome(scanned([]), classifyLines)).toBe("pending");
   });
 
   test("a transcript opening with the digest prompt is a digest", () => {
     const digest = [userMsg("S", "u1", `${DIGEST_PROMPT_SIGNATURE} ...`)];
-    expect(fileVerdict(scanned(digest), classifyLines)).toBe("digest");
+    expect(scannedOutcome(scanned(digest), classifyLines)).toBe("not-indexable");
   });
 
   test("a transcript opening with the wrapped digest input is a digest", () => {
     const wrapped = wrapTranscript("──── user · 2026-01-01 ────\nhi\n");
     for (const text of [wrapped, wrapped.trimEnd()]) {
-      expect(fileVerdict(scanned([userMsg("S", "u1", text)]), classifyLines)).toBe("digest");
+      expect(scannedOutcome(scanned([userMsg("S", "u1", text)]), classifyLines)).toBe(
+        "not-indexable",
+      );
     }
   });
 
   test("the digest check only fires on a top-level read from byte 0", () => {
     const digest = [userMsg("S", "u1", `${DIGEST_PROMPT_SIGNATURE} ...`)];
-    expect(fileVerdict(scanned(digest, 40), classifyLines)).toBe("ingest");
-    expect(fileVerdict(scanned(digest, 0, { ...session, kind: "subagent" }), classifyLines)).toBe(
-      "ingest",
-    );
+    expect(scannedOutcome(scanned(digest, 40), classifyLines)).toBe("ingest");
+    expect(
+      scannedOutcome(scanned(digest, 0, { ...session, kind: "subagent" }), classifyLines),
+    ).toBe("ingest");
   });
 
   test("an ordinary transcript is ingested", () => {
-    expect(fileVerdict(scanned([userMsg("S", "u1", "hello")]), classifyLines)).toBe("ingest");
+    expect(scannedOutcome(scanned([userMsg("S", "u1", "hello")]), classifyLines)).toBe("ingest");
   });
 });

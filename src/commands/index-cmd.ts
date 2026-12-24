@@ -65,7 +65,7 @@ export const indexCommand = defineCommand({
   options,
   run: ({ db, args, warn, resolveGit, adapters }) => {
     const mode: IndexMode = args.rebuild ? "rebuild" : args.full ? "full" : "incremental";
-    if (args["dry-run"]) return { lines: dryRunReport(dryRunIndex(db, adapters, mode)) };
+    if (args["dry-run"]) return { lines: dryRunReport(dryRunIndex(db, adapters, mode, warn)) };
     const result = runIndex(db, { adapters, mode, resolveGit, onSkip: warn });
     return { lines: mode === "rebuild" ? rebuildResult(result) : indexResult(result) };
   },

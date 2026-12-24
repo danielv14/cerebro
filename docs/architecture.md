@@ -134,7 +134,7 @@ until an `index --full` re-harvests it for files still on disk.
   ([scheduling.md](scheduling.md)). cerebro's own home stays `~/.claude/cerebro`
   regardless of sources.
 - The digest prompt's opening sentence names Claude Code, and neutralizing it is
-  not free: that sentence is also the marker `fileVerdict` matches on,
+  not free: that sentence is also the marker `scannedOutcome` matches on,
   so rewording it hides digest transcripts on disk from an archive that has not
   flagged them yet (a fresh index) unless the check keeps recognizing the old
   wording too. Adding a second adapter
@@ -153,10 +153,13 @@ write of the cursor table lives here (load, `cursorWriter`, `pruneCursors`,
 `countCursors`), and the `Cursor` row shape is declared once.
 `runIndex` and `dryRunIndex` both consume this module, which is what makes
 invariant #2 structural: there is one splitter (`splitBuffer`), one read plan
-(`planFileRead`), and one walk (`eachFileOutcome`) that hands both callers the
-same per-file outcome: unchanged, pending (empty or mid-write), not indexable
-(digest), or ingest. Both tally outcomes through `tallyOutcome`, so the real
-run's file counts and the dry run's are one computation. The per-file cursor is a byte offset, so reads work on
+(`planFileRead`), and one walk (`walkFiles`) that hands both callers the same
+per-file outcome: unchanged, pending (empty or mid-write), not indexable (digest),
+or ingest. The walk also returns the tally, so the real run's file counts and the
+dry run's are one computation. A file that cannot be read or parsed is reported
+and skipped in both, and it keeps its cursor, so the next run tries it again. A
+database error ends the run with exit 1 instead: it would hit every remaining file
+too, each after its own 5s busy_timeout. The per-file cursor is a byte offset, so reads work on
 bytes (invariant #1), and `splitBuffer` only advances past a trailing newline or
 a final unterminated line that parses as JSON; an unparseable tail is a mid-write
 line left for the next run.
@@ -218,14 +221,14 @@ and Claude Code deletes session files on its own schedule, so without pruning th
 one working table grows forever. A pruned file that reappears is re-read from
 byte 0 and UUID dedup makes that a no-op.
 
-The `digest` verdict keeps cerebro's own headless `claude -p` summarization runs
+The `not-indexable` outcome keeps cerebro's own headless `claude -p` summarization runs
 out of the archive: older runs' transcripts open with the digest prompt as the
 first user message, a persisted current run would open with `wrapTranscript`
 output, and indexing either would feed prompt boilerplate back into search. New
 digest runs pass `--no-session-persistence` and write no transcript at all; the
 guard covers transcripts already on disk. Detection only runs on reads starting at
 byte 0, and a detected file is flagged `is_digest` so it is never read again. A
-`nothing-new` file (no complete line yet) still gets its cursor saved, so a
+`pending` file (no complete line yet) still gets its cursor saved, so a
 touched-but-unchanged file settles to "unchanged", but no session row.
 
 `relinkThreads` only runs when at least one file was read: a run that read no

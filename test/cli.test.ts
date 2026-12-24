@@ -658,6 +658,21 @@ describe("runCli", () => {
     }
   });
 
+  test("index exits 1 when the archive cannot be written", () => {
+    writeSession(env.projects, "-repo", "SESS", [userMsg("SESS", "u1", "work")]);
+    const cap = makeIO();
+    cli(["index"], cap.io, () => {
+      const db = memDb();
+      db.run(
+        "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+      );
+      return db;
+    });
+    expect(cap.errs).toEqual(["disk full"]);
+    expect(cap.logs).toEqual([]);
+    expect(cap.exitCode).toBe(1);
+  });
+
   test("maintain runs the housekeeping and reports it (#56)", () => {
     writeSession(env.projects, "-repo", "SESS", [userMsg("SESS", "u1", "work")]);
     const cap = makeIO();

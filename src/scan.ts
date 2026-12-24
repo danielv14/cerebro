@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import { type Database, SQLiteError } from "bun:sqlite";
 import fs from "node:fs";
 import { count } from "./db.ts";
 import { isDigestInput } from "./digest/signature.ts";
@@ -48,15 +48,13 @@ export const splitBuffer = (buf: Buffer, start: number): { lines: string[]; curs
   return { lines, cursor };
 };
 
-// "skipped" is a file cerebro will never index, as against "unchanged", which is
-// one it has nothing new to read from yet.
-export type FileStatus = "new" | "grown" | "truncated" | "unchanged" | "skipped";
+export type FileChange = "new" | "grown" | "truncated";
 
-export interface FileReadPlan {
-  start: number;
-  status: FileStatus;
-  shouldRead: boolean;
-}
+// `change` is null under --full and --rebuild, which read every file whatever its
+// cursor says.
+export type FilePlan =
+  | { read: false; outcome: "unchanged" | "not-indexable" }
+  | { read: true; start: number; change: FileChange | null };
 
 export interface Cursor {
   bytes_indexed: number;
@@ -72,27 +70,19 @@ export const planFileRead = (
   state: Cursor | null,
   file: SessionFile,
   mode: IndexMode,
-): FileReadPlan => {
+): FilePlan => {
   // A digest-flagged file stays excluded even when it grows: the content guard only
   // inspects reads that start at byte 0.
-  if (state?.is_digest && mode !== "rebuild") {
-    return { start: state.bytes_indexed, status: "skipped", shouldRead: false };
-  }
+  if (state?.is_digest && mode !== "rebuild") return { read: false, outcome: "not-indexable" };
+  if (mode !== "incremental") return { read: true, start: 0, change: null };
+  if (!state) return { read: true, start: 0, change: "new" };
 
-  if (mode !== "incremental") {
-    return { start: 0, status: state ? "grown" : "new", shouldRead: true };
+  const start = state.bytes_indexed;
+  if (start > file.size) return { read: true, start: 0, change: "truncated" };
+  if (start === file.size && state.mtime_ms === file.mtimeMs) {
+    return { read: false, outcome: "unchanged" };
   }
-
-  const start = state ? state.bytes_indexed : 0;
-  if (start > file.size) {
-    return { start: 0, status: "truncated", shouldRead: true };
-  }
-
-  if (state && start === file.size && state.mtime_ms === file.mtimeMs) {
-    return { start, status: "unchanged", shouldRead: false };
-  }
-
-  return { start, status: state ? "grown" : "new", shouldRead: true };
+  return { read: true, start, change: "grown" };
 };
 
 // Returns null on an empty scan: that almost always means a transient readdir
@@ -108,27 +98,29 @@ export const orphanedCursorPaths = (db: Database, files: SessionFile[]): string[
 
 export interface ScannedFile {
   file: SessionFile;
-  plan: FileReadPlan;
+  start: number;
+  change: FileChange | null;
   lines: string[];
   cursor: number;
 }
 
-// "nothing-new" is a read that found no complete line yet (a mid-write file).
-export type FileVerdict = "digest" | "nothing-new" | "ingest";
+// "pending" is a file with no complete line yet; "not-indexable" is cerebro's own
+// digest transcript.
+export type FileOutcome =
+  | { kind: "unchanged" | "not-indexable"; scanned?: ScannedFile }
+  | { kind: "pending" | "ingest"; scanned: ScannedFile };
 
 // The digest check only fires on a read from byte 0: a mid-file incremental read
 // opens on an arbitrary turn.
-export const fileVerdict = (
-  { file, plan, lines, cursor }: ScannedFile,
+export const scannedOutcome = (
+  { file, start, lines, cursor }: ScannedFile,
   classify: SourceAdapter["classifyLines"],
-): FileVerdict => {
-  if (cursor === plan.start) return "nothing-new";
-  if (file.kind === "session" && plan.start === 0) {
+): FileOutcome["kind"] => {
+  if (cursor === start) return start > 0 && start === file.size ? "unchanged" : "pending";
+  if (file.kind === "session" && start === 0) {
     for (const classified of classify(lines)) {
       if (classified.kind !== "message") continue;
-      if (classified.role === "user" && isDigestInput(classified.text)) {
-        return "digest";
-      }
+      if (classified.role === "user" && isDigestInput(classified.text)) return "not-indexable";
       break;
     }
   }
@@ -160,29 +152,6 @@ export const pruneCursors = (db: Database, paths: string[]): void => {
   })();
 };
 
-export type FileOutcome =
-  | { kind: "unchanged"; scanned?: ScannedFile }
-  | { kind: "pending"; scanned: ScannedFile }
-  | { kind: "not-indexable"; scanned?: ScannedFile }
-  | { kind: "ingest"; scanned: ScannedFile };
-
-const scannedOutcome = (
-  scanned: ScannedFile,
-  classify: SourceAdapter["classifyLines"],
-): FileOutcome => {
-  const { file, plan } = scanned;
-  switch (fileVerdict(scanned, classify)) {
-    case "digest":
-      return { kind: "not-indexable", scanned };
-    case "nothing-new":
-      return plan.start > 0 && plan.start === file.size
-        ? { kind: "unchanged", scanned }
-        : { kind: "pending", scanned };
-    case "ingest":
-      return { kind: "ingest", scanned };
-  }
-};
-
 export interface FileTally {
   filesToRead: number;
   newFiles: number;
@@ -193,20 +162,8 @@ export interface FileTally {
   skippedFiles: number;
 }
 
-export const emptyTally = (): FileTally => ({
-  filesToRead: 0,
-  newFiles: 0,
-  grownFiles: 0,
-  truncatedFiles: 0,
-  unchangedFiles: 0,
-  pendingFiles: 0,
-  skippedFiles: 0,
-});
-
-// new/grown/truncated describe an incremental read only: --full and --rebuild read
-// every file from byte 0 whatever its cursor says.
-export const tallyOutcome = (tally: FileTally, outcome: FileOutcome, mode: IndexMode): void => {
-  switch (outcome.kind) {
+const tallyOutcome = (tally: FileTally, { kind, scanned }: FileOutcome): void => {
+  switch (kind) {
     case "unchanged":
       tally.unchangedFiles++;
       return;
@@ -216,47 +173,65 @@ export const tallyOutcome = (tally: FileTally, outcome: FileOutcome, mode: Index
     case "not-indexable":
       tally.skippedFiles++;
       return;
-    case "ingest": {
+    case "ingest":
       tally.filesToRead++;
-      if (mode !== "incremental") return;
-      const { status } = outcome.scanned.plan;
-      if (status === "new") tally.newFiles++;
-      else if (status === "truncated") tally.truncatedFiles++;
-      else tally.grownFiles++;
-    }
+      if (scanned.change === "new") tally.newFiles++;
+      else if (scanned.change === "grown") tally.grownFiles++;
+      else if (scanned.change === "truncated") tally.truncatedFiles++;
   }
 };
 
-// Without `onError` a per-file failure propagates, which is what the dry run
-// wants; runIndex passes one so a bad file cannot abort the whole run.
-export const eachFileOutcome = (
+const readOutcome = (
+  file: SessionFile,
+  { start, change }: Extract<FilePlan, { read: true }>,
+  classify: SourceAdapter["classifyLines"],
+): FileOutcome => {
+  const scanned = {
+    file,
+    start,
+    change,
+    ...splitBuffer(readRange(file.path, start, file.size), start),
+  };
+  return { kind: scannedOutcome(scanned, classify), scanned };
+};
+
+export type SkipSink = (line: string) => void;
+
+// A failure while reading or parsing a file is that file's: it is reported and the
+// walk goes on. A failing database would fail every file after it too, so it ends the
+// run, and so does a provider nobody registered.
+export const walkFiles = (
   db: Database,
   files: SessionFile[],
   mode: IndexMode,
   classifyFor: (file: SessionFile) => SourceAdapter["classifyLines"],
   handle: (outcome: FileOutcome) => void,
-  onError?: (file: SessionFile, error: Error) => void,
-): void => {
+  onSkip?: SkipSink,
+): FileTally => {
   const getState = db.query(
     "SELECT bytes_indexed, mtime_ms, is_digest FROM index_state WHERE source_file = ?",
   );
+  const tally: FileTally = {
+    filesToRead: 0,
+    newFiles: 0,
+    grownFiles: 0,
+    truncatedFiles: 0,
+    unchangedFiles: 0,
+    pendingFiles: 0,
+    skippedFiles: 0,
+  };
 
   for (const file of files) {
-    const state = getState.get(file.path) as Cursor | null;
-
-    const plan = planFileRead(state, file, mode);
-    if (!plan.shouldRead) {
-      handle({ kind: plan.status === "skipped" ? "not-indexable" : "unchanged" });
-      continue;
-    }
-
+    const classify = classifyFor(file);
+    const plan = planFileRead(getState.get(file.path) as Cursor | null, file, mode);
     try {
-      const buf = readRange(file.path, plan.start, file.size);
-      const { lines, cursor } = splitBuffer(buf, plan.start);
-      handle(scannedOutcome({ file, plan, lines, cursor }, classifyFor(file)));
+      const outcome = plan.read ? readOutcome(file, plan, classify) : { kind: plan.outcome };
+      handle(outcome);
+      tallyOutcome(tally, outcome);
     } catch (error) {
-      if (!onError) throw error;
-      onError(file, error as Error);
+      if (error instanceof SQLiteError) throw error;
+      onSkip?.(`cerebro: skipped ${file.path}: ${(error as Error).message}`);
     }
   }
+  return tally;
 };
