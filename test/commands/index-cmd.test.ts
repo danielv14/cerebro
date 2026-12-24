@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { dryRunReport, indexResult } from "../../src/commands/index-cmd.ts";
-import { emptyTally } from "../../src/scan.ts";
 
 describe("indexResult", () => {
   test("reports new messages and files touched", () => {
@@ -8,8 +7,13 @@ describe("indexResult", () => {
       indexResult({
         newMessages: 7,
         filesScanned: 3,
-        ...emptyTally(),
         filesToRead: 2,
+        newFiles: 2,
+        grownFiles: 0,
+        truncatedFiles: 0,
+        unchangedFiles: 1,
+        pendingFiles: 0,
+        skippedFiles: 0,
         relinked: true,
       }),
     ).toEqual(["Indexed 7 new message(s) (2/3 files touched)."]);

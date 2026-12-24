@@ -740,6 +740,22 @@ describe("runIndex", () => {
     expect(skips[0]).toContain("skipped");
     expect(skips[0]).toContain(badPath);
   });
+
+  test("a failing database ends the run instead of skipping every file", () => {
+    writeSession(env.projects, "-repo", "A", [userMsg("A", "a1", "one")]);
+    writeSession(env.projects, "-repo", "B", [userMsg("B", "b1", "two")]);
+    db.run(
+      "CREATE TRIGGER refuse BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    );
+    const skips: string[] = [];
+    expect(() =>
+      runIndex(db, { adapters: env.adapters, onSkip: (line) => skips.push(line) }),
+    ).toThrow("disk full");
+    expect(skips).toEqual([]);
+
+    db.run("DROP TRIGGER refuse");
+    expect(runIndex(db, { adapters: env.adapters }).newMessages).toBe(2);
+  });
 });
 
 describe("dryRunIndex", () => {
@@ -919,5 +935,51 @@ describe("dryRunIndex", () => {
 
     expect(real).toEqual({ ...planned, filesScanned });
     expect(planned).toMatchObject({ filesToRead: 2, skippedFiles: 1, newFiles: 0 });
+  });
+
+  test("a dry run skips and reports the same broken files as the real run", () => {
+    writeSession(env.projects, "-repo", "OK", [userMsg("OK", "u1", "fine")]);
+    const bad = writeSession(env.projects, "-repo", "BAD", [userMsg("BAD", "b1", "unparseable")]);
+    const [inner] = env.adapters;
+    const adapters = [
+      {
+        ...inner!,
+        discover: () =>
+          [
+            ...inner!.discover(),
+            {
+              path: "/gone.jsonl",
+              kind: "session" as const,
+              sessionId: "GONE",
+              size: 9,
+              mtimeMs: 1,
+            },
+          ].map((file) => ({ ...file, provider: inner!.id })),
+        classifyLines: (lines: string[]) => {
+          if (lines.some((line) => line.includes("unparseable"))) throw new Error("bad line");
+          return inner!.classifyLines(lines);
+        },
+      },
+    ];
+    const skipsOf = (run: (onSkip: (line: string) => void) => { filesToRead: number }) => {
+      const skips: string[] = [];
+      const { filesToRead } = run((line) => skips.push(line));
+      return { filesToRead, skips };
+    };
+
+    const planned = skipsOf((onSkip) => dryRunIndex(db, adapters, "incremental", onSkip));
+    const real = skipsOf((onSkip) => runIndex(db, { adapters, onSkip }));
+
+    expect(planned).toEqual(real);
+    expect(real.filesToRead).toBe(1);
+    expect(real.skips).toHaveLength(2);
+    expect(real.skips.join("\n")).toContain(bad);
+  });
+
+  test("a file from an unregistered provider fails both runs", () => {
+    writeSession(env.projects, "-repo", "S", [userMsg("S", "u1", "hi")]);
+    const adapters = [{ ...env.adapters[0]!, id: "renamed" }];
+    expect(() => dryRunIndex(db, adapters)).toThrow("no source adapter registered");
+    expect(() => runIndex(db, { adapters })).toThrow("no source adapter registered");
   });
 });

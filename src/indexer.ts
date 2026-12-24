@@ -4,13 +4,12 @@ import { createGitResolver, type GitResolver } from "./git.ts";
 import { repoKey } from "./repo.ts";
 import {
   cursorWriter,
-  eachFileOutcome,
-  emptyTally,
   type FileTally,
   type IndexMode,
   orphanedCursorPaths,
   pruneCursors,
-  tallyOutcome,
+  type SkipSink,
+  walkFiles,
 } from "./scan.ts";
 import type { SessionFile, SourceAdapter } from "./sources/adapter.ts";
 import { adapterFor, discoverAllSessionFiles } from "./sources/registry.ts";
@@ -268,7 +267,7 @@ export interface IndexOptions {
   adapters: SourceAdapter[];
   mode?: IndexMode;
   resolveGit?: GitResolver;
-  onSkip?: (line: string) => void;
+  onSkip?: SkipSink;
 }
 
 const classifierFor =
@@ -284,31 +283,26 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
   const resolveGit = opts.resolveGit ?? createGitResolver();
   const files = discoverAllSessionFiles(adapters);
   const saveCursor = cursorWriter(db);
-  const classifyFor = classifierFor(adapters);
-  const tally = emptyTally();
 
-  eachFileOutcome(
+  const tally = walkFiles(
     db,
     files,
     mode,
-    classifyFor,
-    (outcome) => {
-      const { scanned } = outcome;
+    classifierFor(adapters),
+    ({ kind, scanned }, classify) => {
       // Every read saves its cursor, even one that ingests nothing: recording the
       // new mtime lets a touched-but-unchanged file settle to "unchanged".
-      if (scanned) {
-        const { file, lines, cursor } = scanned;
-        db.transaction(() => {
-          saveCursor(file, cursor, outcome.kind === "not-indexable");
-          if (outcome.kind !== "ingest") return;
-          const meta = ingestLines(db, file, lines, classifyFor(file), mode === "rebuild");
-          if (file.kind === "subagent") touchParentSession(db, file.sessionId, meta);
-          else upsertSession(db, meta, resolveGit, scanned.plan.start === 0);
-        })();
-      }
-      tallyOutcome(tally, outcome, mode);
+      if (!scanned) return;
+      const { file, start, lines, cursor } = scanned;
+      db.transaction(() => {
+        saveCursor(file, cursor, kind === "not-indexable");
+        if (kind !== "ingest") return;
+        const meta = ingestLines(db, file, lines, classify, mode === "rebuild");
+        if (file.kind === "subagent") touchParentSession(db, file.sessionId, meta);
+        else upsertSession(db, meta, resolveGit, start === 0);
+      })();
     },
-    (file, error) => opts.onSkip?.(`cerebro: skipped ${file.path}: ${error.message}`),
+    opts.onSkip,
   );
 
   // Unconditional: a source file can vanish without anything being indexed.
@@ -341,24 +335,24 @@ export const dryRunIndex = (
   db: Database,
   adapters: SourceAdapter[],
   mode: IndexMode = "incremental",
+  onSkip?: SkipSink,
 ): DryRunResult => {
   const files = discoverAllSessionFiles(adapters);
-  const classifyFor = classifierFor(adapters);
-  const result: DryRunResult = {
-    ...emptyTally(),
+  let newBytes = 0;
+  let candidateMessages = 0;
+
+  const tally = walkFiles(
+    db,
+    files,
     mode,
-    filesScanned: files.length,
-    newBytes: 0,
-    candidateMessages: 0,
-  };
+    classifierFor(adapters),
+    ({ kind, scanned }, classify) => {
+      if (kind !== "ingest") return;
+      candidateMessages += countMessages(scanned.lines, classify);
+      newBytes += scanned.cursor - scanned.start;
+    },
+    onSkip,
+  );
 
-  eachFileOutcome(db, files, mode, classifyFor, (outcome) => {
-    tallyOutcome(result, outcome, mode);
-    if (outcome.kind !== "ingest") return;
-    const { file, plan, lines, cursor } = outcome.scanned;
-    result.newBytes += cursor - plan.start;
-    result.candidateMessages += countMessages(lines, classifyFor(file));
-  });
-
-  return result;
+  return { ...tally, mode, filesScanned: files.length, newBytes, candidateMessages };
 };
