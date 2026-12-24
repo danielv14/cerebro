@@ -149,9 +149,9 @@ second agent up to speed): take the branch from `git branch --show-current`, lis
 threads with `cerebro sessions --branch <branch>`, then read up via
 `cerebro digest show <id>` (summary) or `cerebro show <id>` (outline).
 `cerebro search "<terms>" --branch <branch>` scopes a search the same way. A session
-stores one branch (whichever its most recent indexing run saw first), so a
-mid-session branch switch can move the session to the new branch rather than
-matching both; treat the filter as a strong hint, not ground truth.
+stores one branch, the one its first message was on, so work done after a mid-session
+branch switch is not found under the new branch; treat the filter as a strong hint, not
+ground truth.
 
 ```
 $ cerebro sessions --branch feat/dark-mode
