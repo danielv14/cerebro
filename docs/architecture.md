@@ -158,11 +158,12 @@ per-file outcome: unchanged, pending (empty or mid-write), not indexable (digest
 or ingest. The walk also returns the tally, so the real run's file counts and the
 dry run's are one computation. A file that cannot be read or parsed is reported
 and skipped in both, and it keeps its cursor, so the next run tries it again. A
-database error ends the run with exit 1 instead: it would hit every remaining file
-too, each after its own 5s busy_timeout. The per-file cursor is a byte offset, so reads work on
-bytes (invariant #1), and `splitBuffer` only advances past a trailing newline or
-a final unterminated line that parses as JSON; an unparseable tail is a mid-write
-line left for the next run.
+database error ends the run with exit 1 instead: it would usually hit every
+remaining file too, and carrying on past an original could attribute its messages
+to a resume. The per-file cursor is a byte offset, so reads work on bytes
+(invariant #1), and `splitBuffer` only advances past a trailing newline or a final
+unterminated line that parses as JSON; an unparseable tail is a mid-write line
+left for the next run.
 
 `planFileRead` decides skip/read/truncate per file. A file flagged `is_digest`
 (cerebro's own summarization transcript, see the indexer) stays excluded even
@@ -235,7 +236,7 @@ touched-but-unchanged file settles to "unchanged", but no session row.
 file inserted no message, so no new cross-session parent link can exist. This
 keeps a no-op index O(files discovered) instead of O(archive), which is what
 keeps the synchronous `/clear` hook cheap. The accepted consequence: a run that
-crashed after ingest but before the relink leaves stale links that a later no-op
+crashed or hit a database error after ingest but before the relink leaves stale links that a later no-op
 run does not repair; `cerebro index --full` always relinks. The gate is on files
 read, not the message delta, because a file can contribute only title events.
 

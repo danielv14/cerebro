@@ -50,8 +50,6 @@ export const splitBuffer = (buf: Buffer, start: number): { lines: string[]; curs
 
 export type FileChange = "new" | "grown" | "truncated";
 
-// `change` is null under --full and --rebuild, which read every file whatever its
-// cursor says.
 export type FilePlan =
   | { read: false; outcome: "unchanged" | "not-indexable" }
   | { read: true; start: number; change: FileChange | null };
@@ -104,8 +102,6 @@ export interface ScannedFile {
   cursor: number;
 }
 
-// "pending" is a file with no complete line yet; "not-indexable" is cerebro's own
-// digest transcript.
 export type FileOutcome =
   | { kind: "unchanged" | "not-indexable"; scanned?: ScannedFile }
   | { kind: "pending" | "ingest"; scanned: ScannedFile };
@@ -205,7 +201,7 @@ export const walkFiles = (
   files: SessionFile[],
   mode: IndexMode,
   classifyFor: (file: SessionFile) => SourceAdapter["classifyLines"],
-  handle: (outcome: FileOutcome) => void,
+  handle: (outcome: FileOutcome, classify: SourceAdapter["classifyLines"]) => void,
   onSkip?: SkipSink,
 ): FileTally => {
   const getState = db.query(
@@ -226,11 +222,14 @@ export const walkFiles = (
     const plan = planFileRead(getState.get(file.path) as Cursor | null, file, mode);
     try {
       const outcome = plan.read ? readOutcome(file, plan, classify) : { kind: plan.outcome };
-      handle(outcome);
+      handle(outcome, classify);
       tallyOutcome(tally, outcome);
     } catch (error) {
-      if (error instanceof SQLiteError) throw error;
-      onSkip?.(`cerebro: skipped ${file.path}: ${(error as Error).message}`);
+      const { message } = error as Error;
+      if (error instanceof SQLiteError) {
+        throw new Error(`indexing stopped at ${file.path}: ${message}`, { cause: error });
+      }
+      onSkip?.(`cerebro: skipped ${file.path}: ${message}`);
     }
   }
   return tally;

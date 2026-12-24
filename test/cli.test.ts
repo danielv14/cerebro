@@ -668,7 +668,9 @@ describe("runCli", () => {
       );
       return db;
     });
-    expect(cap.errs).toEqual(["disk full"]);
+    expect(cap.errs).toEqual([
+      expect.stringMatching(/^indexing stopped at .*SESS\.jsonl: disk full$/),
+    ]);
     expect(cap.logs).toEqual([]);
     expect(cap.exitCode).toBe(1);
   });

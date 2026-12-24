@@ -283,14 +283,13 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
   const resolveGit = opts.resolveGit ?? createGitResolver();
   const files = discoverAllSessionFiles(adapters);
   const saveCursor = cursorWriter(db);
-  const classifyFor = classifierFor(adapters);
 
   const tally = walkFiles(
     db,
     files,
     mode,
-    classifyFor,
-    ({ kind, scanned }) => {
+    classifierFor(adapters),
+    ({ kind, scanned }, classify) => {
       // Every read saves its cursor, even one that ingests nothing: recording the
       // new mtime lets a touched-but-unchanged file settle to "unchanged".
       if (!scanned) return;
@@ -298,7 +297,7 @@ export const runIndex = (db: Database, opts: IndexOptions): IndexResult => {
       db.transaction(() => {
         saveCursor(file, cursor, kind === "not-indexable");
         if (kind !== "ingest") return;
-        const meta = ingestLines(db, file, lines, classifyFor(file), mode === "rebuild");
+        const meta = ingestLines(db, file, lines, classify, mode === "rebuild");
         if (file.kind === "subagent") touchParentSession(db, file.sessionId, meta);
         else upsertSession(db, meta, resolveGit, start === 0);
       })();
@@ -339,7 +338,6 @@ export const dryRunIndex = (
   onSkip?: SkipSink,
 ): DryRunResult => {
   const files = discoverAllSessionFiles(adapters);
-  const classifyFor = classifierFor(adapters);
   let newBytes = 0;
   let candidateMessages = 0;
 
@@ -347,10 +345,10 @@ export const dryRunIndex = (
     db,
     files,
     mode,
-    classifyFor,
-    ({ kind, scanned }) => {
+    classifierFor(adapters),
+    ({ kind, scanned }, classify) => {
       if (kind !== "ingest") return;
-      candidateMessages += countMessages(scanned.lines, classifyFor(scanned.file));
+      candidateMessages += countMessages(scanned.lines, classify);
       newBytes += scanned.cursor - scanned.start;
     },
     onSkip,
