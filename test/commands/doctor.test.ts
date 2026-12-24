@@ -284,7 +284,7 @@ describe("runDoctor", () => {
       .run({
         db,
         args: { json: false },
-        rest: [],
+        operand: undefined,
         dbPath: ":memory:",
         now: Date.parse(ts(0)),
         cwd: "/repo",

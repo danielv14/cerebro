@@ -635,12 +635,15 @@ of where transcripts are read from, and the default archive path follows it.
 ## CLI (`src/cli.ts`, `src/commands/`)
 
 A command declares the flags it accepts as data (`commands/args.ts`) and returns
-a `CommandOutput`; it never prints, never chooses between JSON and a listing, and
-cannot read a flag it did not declare. `runCli` owns parsing, rejecting undeclared
-flags (`cerebro sessions --keep 3` used to parse fine and silently ignore
-`--keep`), coercion, the database lifetime, the ambient clock/cwd/git resolver,
-and rendering. `defineCommand` and `defineDbLessCommand` in `commands/command.ts`
-are the two builders, and `test/cli.test.ts` pins the per-command option tables.
+a `CommandOutput`; it never prints, never chooses between JSON and a listing,
+and cannot read a flag it did not declare. The same goes for its one operand
+(`<query>`, `<session-id>`): the dispatcher rejects a missing or extra one, so
+`cerebro sessions my-app` fails instead of listing every project. `runCli` owns
+parsing, rejecting undeclared flags (`cerebro sessions --keep 3` used to parse
+fine and silently ignore `--keep`), coercion, the database lifetime, the ambient
+clock/cwd/git resolver, and rendering. `defineCommand` and `defineDbLessCommand`
+in `commands/command.ts` are the two builders, and `test/cli.test.ts` pins the
+per-command option tables.
 
 - The dispatch table is a Map so a command name colliding with an
   `Object.prototype` key can never resolve to an inherited function.

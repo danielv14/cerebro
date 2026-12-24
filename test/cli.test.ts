@@ -76,6 +76,20 @@ describe("option declarations", () => {
     );
   });
 
+  test("every command declares the operand it takes, if any", () => {
+    const operands = Object.fromEntries(
+      eachCommand(commands).flatMap(([label, { operand }]) => (operand ? [[label, operand]] : [])),
+    );
+    expect(operands).toEqual({
+      search: { name: "query", words: true },
+      relevant: { name: "prompt", words: true },
+      show: { name: "session-id" },
+      "digest run": { name: "session-id", optional: true },
+      "digest search": { name: "query", words: true },
+      "digest show": { name: "session-id" },
+    });
+  });
+
   test("version is the only command that runs without a database", () => {
     const dbLess = eachCommand(commands)
       .filter(([, command]) => !command.needsDb)
@@ -267,7 +281,7 @@ describe("runCli", () => {
     expect(help.exitCode).toBe(0);
   });
 
-  test("show without an id fails via the shared resolveThread", () => {
+  test("show without an id is refused by the dispatcher", () => {
     const cap = makeIO();
     cli(["show"], cap.io, () => memDb());
     expect(cap.errs.join("\n")).toContain("show: missing <session-id>");
@@ -656,6 +670,44 @@ describe("runCli", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test.each([
+    [["sessions", "my-app"], 'Unexpected argument "my-app" for `cerebro sessions`'],
+    [["index", "full"], 'Unexpected argument "full" for `cerebro index`'],
+    [["backup", "/tmp/copy.sqlite"], 'Unexpected argument "/tmp/copy.sqlite" for `cerebro backup`'],
+    [["show", "SESS", "3..5"], 'Unexpected argument "3..5" for `cerebro show`'],
+    [["digest", "drain", "5"], 'Unexpected argument "5" for `cerebro digest drain`'],
+    [["version", "extra"], 'Unexpected argument "extra" for `cerebro version`'],
+    [["search"], "search: missing <query>"],
+    [["relevant", ""], "relevant: missing <prompt>"],
+    [["digest", "search"], "digest search: missing <query>"],
+    [["digest", "show"], "digest show: missing <session-id>"],
+  ])("%j is refused without opening the archive", (args, message) => {
+    const cap = makeIO();
+    let opened = false;
+    cli(args, cap.io, () => {
+      opened = true;
+      return memDb();
+    });
+    expect(opened).toBe(false);
+    expect(cap.errs.join("\n")).toContain(message);
+    expect(cap.logs).toEqual([]);
+    expect(cap.exitCode).toBe(1);
+  });
+
+  test.each([[[]], [["SESS", "--stdin"]]])("digest run %j needs exactly one source", (args) => {
+    const cap = makeIO();
+    cli(["digest", "run", ...args], cap.io, memDb);
+    expect(cap.errs).toEqual(["digest run: pass either <session-id> or --stdin"]);
+    expect(cap.exitCode).toBe(1);
+  });
+
+  test("a query of several words needs no quotes", () => {
+    writeSession(env.projects, "-repo", "SESS", [userMsg("SESS", "u1", "blue whale song")]);
+    const cap = makeIO();
+    cli(["search", "blue", "song"], cap.io, seeded());
+    expect(cap.logs[0]).toContain("SESS");
   });
 
   test("index exits 1 when the archive cannot be written", () => {

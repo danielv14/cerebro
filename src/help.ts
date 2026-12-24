@@ -63,9 +63,9 @@ Options:
                   so a resume is never dropped for lacking its own cwd)
   --branch <b>    sessions/search: filter by git branch substring. A thread matches
                   when any of its sessions was recorded on the branch. A session
-                  stores one branch (whichever its most recent indexing run saw
-                  first), so a mid-session branch switch can move the session to
-                  the new branch rather than matching both
+                  stores one branch, the one its first message was on, so work
+                  done after a mid-session branch switch is not found under the
+                  new branch
   --since <when>  search: only messages at or after this point; sessions: only
                   threads last active at or after it; skills: only calls at or after
                   it. An ISO date (2026-01-31, midnight in the display zone) or an

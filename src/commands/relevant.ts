@@ -1,7 +1,7 @@
 import { type RelevantThread, relevantThreads } from "../relevance.ts";
 import { oneLine, openedLine, projectName, shortDate, shortId } from "../render.ts";
 import { repoKey } from "../repo.ts";
-import { CliError, flag, type OptionTable, positiveInt, text } from "./args.ts";
+import { flag, type OptionTable, positiveInt, text } from "./args.ts";
 import { defineCommand } from "./command.ts";
 
 const relevantThreadLine = (thread: RelevantThread): string =>
@@ -32,9 +32,8 @@ const options = {
 
 export const relevantCommand = defineCommand({
   options,
-  run: ({ db, args, rest, now, resolveGit }) => {
-    const prompt = rest.join(" ");
-    if (!prompt) throw new CliError("relevant: missing <prompt>");
+  operand: { name: "prompt", words: true },
+  run: ({ db, args, operand: prompt, now, resolveGit }) => {
     // Deliberately NOT defaulted to the invoking directory the way `recent` is:
     // a manual `relevant "..."` must rank globally.
     const cwd = args.cwd || null;

@@ -1,15 +1,15 @@
 import type { Database } from "bun:sqlite";
 import type { GitResolver } from "../git.ts";
 import type { SourceAdapter } from "../sources/adapter.ts";
-import type { OptionTable, OptionValues } from "./args.ts";
+import type { Operand, OperandValue, OptionTable, OptionValues } from "./args.ts";
 
-export interface CommandContext<A> {
+export interface CommandContext<A, O = string | undefined> {
   args: A;
+  operand: O;
   now: number;
   cwd: string;
   resolveGit: GitResolver;
   adapters: SourceAdapter[];
-  rest: string[];
   dbPath: string;
   // Emits NOW, before the command returns: digest drain makes model calls over
   // minutes, and buffering would make a hung call look like a slow one.
@@ -17,7 +17,7 @@ export interface CommandContext<A> {
   warn: (line: string) => void;
 }
 
-export interface CommandInput<A> extends CommandContext<A> {
+export interface CommandInput<A, O = string | undefined> extends CommandContext<A, O> {
   db: Database;
 }
 
@@ -30,7 +30,7 @@ export interface CommandOutput {
   exitCode?: number;
 }
 
-export type Command = { options: OptionTable } & (
+export type Command = { options: OptionTable; operand?: Operand } & (
   | { needsDb: true; run: (input: CommandInput<Record<string, unknown>>) => CommandOutput }
   | { needsDb: false; run: (context: CommandContext<Record<string, unknown>>) => CommandOutput }
 );
@@ -54,13 +54,18 @@ export const eachCommand = (entries: Iterable<[string, CommandNode]>): [string, 
       : [[name, node] as [string, Command]],
   );
 
-export const defineCommand = <T extends OptionTable>(spec: {
+export const defineCommand = <
+  T extends OptionTable,
+  const O extends Operand | undefined = undefined,
+>(spec: {
   options: T;
-  run: (input: CommandInput<OptionValues<T>>) => CommandOutput;
+  operand?: O;
+  run: (input: CommandInput<OptionValues<T>, OperandValue<O>>) => CommandOutput;
 }): Command => ({
   options: spec.options,
+  operand: spec.operand,
   needsDb: true,
-  run: (input) => spec.run(input as unknown as CommandInput<OptionValues<T>>),
+  run: (input) => spec.run(input as unknown as CommandInput<OptionValues<T>, OperandValue<O>>),
 });
 
 export const defineDbLessCommand = <T extends OptionTable>(spec: {

@@ -1,6 +1,6 @@
 import { oneLine, projectName, shortId, shortTime } from "../render.ts";
 import { SEARCH_ROLES, type SearchHit, search } from "../search.ts";
-import { CliError, choice, flag, type OptionTable, positiveInt, sinceBound, text } from "./args.ts";
+import { choice, flag, type OptionTable, positiveInt, sinceBound, text } from "./args.ts";
 import { defineCommand } from "./command.ts";
 
 export const searchListing = (hits: SearchHit[], opts: { all?: boolean } = {}): string[] => {
@@ -34,9 +34,8 @@ const options = {
 
 export const searchCommand = defineCommand({
   options,
-  run: ({ db, args, rest }) => {
-    const query = rest.join(" ");
-    if (!query) throw new CliError("search: missing <query>");
+  operand: { name: "query", words: true },
+  run: ({ db, args, operand: query }) => {
     const hits = search(db, query, args.limit, {
       project: args.project,
       branch: args.branch,
