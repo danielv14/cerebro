@@ -74,6 +74,40 @@ describe("runDoctor", () => {
     expect(byKey(doctor({ full: true }), "integrity").detail).toBe("integrity_check");
   });
 
+  test("an index out of step with its table fails and points at maintain", () => {
+    writeSummary(db, "S", "a summary about bananas", "m", null);
+    db.run(
+      "INSERT INTO summaries_fts(summaries_fts, rowid, summary) SELECT 'delete', rowid, summary FROM summaries",
+    );
+    const report = doctor();
+    expect(byKey(report, "fts:summaries_fts")).toMatchObject({
+      status: "fail",
+      remedy: "cerebro maintain",
+    });
+    expect(byKey(report, "fts:messages_fts").status).toBe("ok");
+    expect(report.ok).toBe(false);
+  });
+
+  test("only damage outside the search indexes calls for a backup", () => {
+    const remedyFor = (...messages: string[]): string | undefined => {
+      const real = db.query.bind(db);
+      db.query = ((sql: string) =>
+        sql === "PRAGMA quick_check"
+          ? { all: () => messages.map((quick_check) => ({ quick_check })) }
+          : real(sql)) as typeof db.query;
+      try {
+        return byKey(doctor(), "integrity").remedy;
+      } finally {
+        Reflect.deleteProperty(db, "query");
+      }
+    };
+    const index = 'fts5: corruption found reading blob 1 from table "summaries_fts"';
+    expect(remedyFor(index)).toBe("cerebro maintain");
+    expect(remedyFor(index, "Tree 4 page 9: btreeInitPage() returns error code 11")).toContain(
+      "restore from a backup",
+    );
+  });
+
   test("a schema from another build is a hard failure, not a warning", () => {
     db.run(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
     const report = doctor();

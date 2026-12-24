@@ -1,10 +1,11 @@
 import { Database } from "bun:sqlite";
 import fs from "node:fs";
 import { dirname } from "node:path";
+import { FTS_INDEX_DDL } from "./fts-index.ts";
 import { settleRepoKeys } from "./repo.ts";
 import { THREADS_VIEW_DDL, threadsViewIsCurrent } from "./thread.ts";
 
-// Bump whenever SCHEMA or migrate() changes, the threads view DDL included.
+// Bump whenever SCHEMA or migrate() changes, the threads view and FTS DDL included.
 export const SCHEMA_VERSION = 9;
 
 // Per-connection, outside the version gate: busy_timeout/foreign_keys do not
@@ -67,22 +68,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_parent  ON messages(parent_uuid);
 CREATE INDEX IF NOT EXISTS idx_sessions_root    ON sessions(root_session_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_lastts  ON sessions(last_ts);
 
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
-  USING fts5(text, content='messages', content_rowid='id');
-
-CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-  INSERT INTO messages_fts(rowid, text) VALUES (new.id, new.text);
-END;
-CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-  INSERT INTO messages_fts(messages_fts, rowid, text)
-    VALUES ('delete', old.id, old.text);
-END;
-CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
-  INSERT INTO messages_fts(messages_fts, rowid, text)
-    VALUES ('delete', old.id, old.text);
-  INSERT INTO messages_fts(rowid, text) VALUES (new.id, new.text);
-END;
-
 CREATE TABLE IF NOT EXISTS summaries (
   root_session_id TEXT PRIMARY KEY,
   summary         TEXT NOT NULL,
@@ -100,22 +85,7 @@ CREATE TABLE IF NOT EXISTS digest_failures (
   retry_after     TEXT NOT NULL
 );
 
-CREATE VIRTUAL TABLE IF NOT EXISTS summaries_fts
-  USING fts5(summary, content='summaries', content_rowid='rowid');
-
-CREATE TRIGGER IF NOT EXISTS summaries_ai AFTER INSERT ON summaries BEGIN
-  INSERT INTO summaries_fts(rowid, summary) VALUES (new.rowid, new.summary);
-END;
-CREATE TRIGGER IF NOT EXISTS summaries_ad AFTER DELETE ON summaries BEGIN
-  INSERT INTO summaries_fts(summaries_fts, rowid, summary)
-    VALUES ('delete', old.rowid, old.summary);
-END;
-CREATE TRIGGER IF NOT EXISTS summaries_au AFTER UPDATE ON summaries BEGIN
-  INSERT INTO summaries_fts(summaries_fts, rowid, summary)
-    VALUES ('delete', old.rowid, old.summary);
-  INSERT INTO summaries_fts(rowid, summary) VALUES (new.rowid, new.summary);
-END;
-
+${FTS_INDEX_DDL}
 ${THREADS_VIEW_DDL}`;
 
 // Table and column names are codebase literals, so the interpolation is safe.

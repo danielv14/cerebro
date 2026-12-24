@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { type BuildStamp, buildStamp } from "./build-stamp.ts";
 import { count, SCHEMA_VERSION } from "./db.ts";
 import { summaryCoverage } from "./digest/stale.ts";
+import { FTS_INDEXES, type FtsIndex, ftsIndexDamage, namesFtsIndex } from "./fts-index.ts";
 import { countCursors, orphanedCursorPaths } from "./scan.ts";
 import type { SourceAdapter } from "./sources/adapter.ts";
 import { discoverAllSessionFiles } from "./sources/registry.ts";
@@ -71,19 +72,24 @@ const integrityCheck = (db: Database, full: boolean): Check => {
     const messages = rows.map((r) => Object.values(r)[0]).filter((v) => v && v !== "ok");
     return messages.length === 0
       ? check.ok(pragma)
-      : check.fail(messages.join("; "), "restore from a backup (see docs/operations.md)");
+      : check.fail(
+          messages.join("; "),
+          messages.every(namesFtsIndex)
+            ? "cerebro maintain"
+            : "restore from a backup (see docs/operations.md)",
+        );
   } catch (error) {
     return check.unknown((error as Error).message);
   }
 };
 
-const ftsCheck = (db: Database, table: string): Check => {
-  const check = defineCheck({ key: `fts:${table}`, group: "Database", label: table });
+const ftsCheck = (db: Database, index: FtsIndex): Check => {
+  const check = defineCheck({ key: `fts:${index}`, group: "Database", label: index });
   try {
-    db.run(`INSERT INTO ${table}(${table}) VALUES('integrity-check')`);
-    return check.ok("ok");
+    const damage = ftsIndexDamage(db, index);
+    return damage === null ? check.ok("ok") : check.fail(damage, "cerebro maintain");
   } catch (error) {
-    return check.fail((error as Error).message, "cerebro index --rebuild");
+    return check.fail((error as Error).message);
   }
 };
 
@@ -253,8 +259,7 @@ export const runDoctor = (db: Database, dbPath: string, opts: DoctorOptions): Do
     deployedDrift(build, opts.deployedBinary),
     schemaCheck(db),
     integrityCheck(db, full),
-    ftsCheck(db, "messages_fts"),
-    ftsCheck(db, "summaries_fts"),
+    ...FTS_INDEXES.map((index) => ftsCheck(db, index)),
     walSize(dbPath),
     orphanedCursors(db, opts.adapters),
     emptySessions(db),

@@ -28,8 +28,8 @@ Usage:
   cerebro backup [--to <path>] [--keep N]
                                          Snapshot the database (VACUUM INTO); default
                                          target <db-dir>/backups/archive-<ts>.sqlite
-  cerebro maintain                       Optimize the FTS indexes, refresh planner
-                                         stats, and truncate the WAL
+  cerebro maintain                       Optimize the FTS indexes (rebuilding a damaged
+                                         one), refresh planner stats, and truncate the WAL
   cerebro digest <action>                Curated session summaries (see below)
 
 Digest actions:

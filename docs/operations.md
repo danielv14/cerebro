@@ -54,7 +54,12 @@ them onto the snapshot.
 ## Housekeeping
 
 `cerebro maintain` compacts the search indexes, refreshes SQLite's internal
-statistics, and trims the working files. The scheduled digest batch runs it
+statistics, and trims the working files. It first checks each search index
+against the text it covers and rebuilds one that is damaged. The indexes are
+derived from the archive, so a rebuild loses nothing and covers sessions whose
+source files are gone, which `index --rebuild` cannot reach. When `doctor` blames
+only a search index, run `maintain`; restoring a backup would throw away
+everything archived since. The scheduled digest batch runs it
 automatically at the end of each run, so you rarely need it by hand.
 
 ## Health checks

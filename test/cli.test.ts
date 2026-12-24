@@ -663,7 +663,32 @@ describe("runCli", () => {
     const cap = makeIO();
     cli(["maintain"], cap.io, seeded());
     expect(cap.logs.join("\n")).toContain("Maintenance done");
+    expect(cap.logs.join("\n")).not.toContain("Rebuilt");
     expect(cap.exitCode).toBe(0);
+  });
+
+  test("maintain rebuilds a damaged index, deleted sources included", () => {
+    const source = writeSession(env.projects, "-repo", "SESS", [userMsg("SESS", "u1", "precious")]);
+    const dbPath = join(env.claudeRoot, "archive.sqlite");
+    const db = openDb(dbPath);
+    runIndex(db, { adapters: env.adapters });
+    db.run(
+      "INSERT INTO messages_fts(messages_fts, rowid, text) SELECT 'delete', id, text FROM messages",
+    );
+    db.close();
+    fs.rmSync(source);
+
+    const before = makeIO();
+    cli(["search", "precious", "--db", dbPath], before.io);
+    expect(before.logs).toEqual(["No matches."]);
+
+    const cap = makeIO();
+    cli(["maintain", "--db", dbPath], cap.io);
+    expect(cap.logs[0]).toBe("Rebuilt damaged search index: messages_fts");
+
+    const after = makeIO();
+    cli(["search", "precious", "--db", dbPath], after.io);
+    expect(after.logs.join("\n")).toContain("[precious]");
   });
 
   describe("a resume id resolves to its thread root", () => {
