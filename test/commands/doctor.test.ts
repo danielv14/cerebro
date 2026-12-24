@@ -88,6 +88,31 @@ describe("runDoctor", () => {
     expect(report.ok).toBe(false);
   });
 
+  test("an index that another process has locked is unknown, not damaged (#290)", () => {
+    const path = join(env.claudeRoot, "archive.sqlite");
+    db.close();
+    db = openDb(path);
+    db.run("PRAGMA busy_timeout = 0");
+    const writer = openDb(path);
+    writer.run("BEGIN IMMEDIATE");
+    const report = doctor();
+    writer.close();
+    for (const key of ["fts:messages_fts", "fts:summaries_fts"]) {
+      expect(byKey(report, key)).toMatchObject({
+        status: "unknown",
+        detail: "database is locked",
+      });
+    }
+    expect(report.ok).toBe(true);
+  });
+
+  test("a missing index is a failure", () => {
+    db.run("DROP TABLE summaries_fts");
+    const report = doctor();
+    expect(byKey(report, "fts:summaries_fts").status).toBe("fail");
+    expect(report.ok).toBe(false);
+  });
+
   describe("with damage in the file", () => {
     let path: string;
 
@@ -403,5 +428,17 @@ describe("doctorReport", () => {
     expect(lines).toContain("  FAIL  schema            v3, this build expects v4");
     expect(lines.at(-1)).toBe("1 check(s) FAILED, 0 warning(s).");
     expect(lines[1]).toBe("database   /tmp/archive.sqlite");
+  });
+
+  test("an unknown check keeps the verdict from saying that all passed", () => {
+    const [schema, wal] = report.checks as [Check, Check];
+    const locked: Check = { ...schema, status: "unknown", detail: "database is locked" };
+    const verdict = (checks: Check[]): string | undefined =>
+      doctorReport({ ...report, checks }, "/tmp/archive.sqlite", null).at(-1);
+    expect(verdict([locked])).toBe("No check failed, 1 could not be checked.");
+    expect(verdict([locked, wal])).toBe("No check failed, 1 warning(s), 1 could not be checked.");
+    expect(verdict([{ ...schema, status: "fail" }, locked])).toBe(
+      "1 check(s) FAILED, 0 warning(s), 1 could not be checked.",
+    );
   });
 });

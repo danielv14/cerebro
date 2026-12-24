@@ -299,7 +299,8 @@ orphaned index cursors, empty sessions, WAL size, digest coverage, whether the d
 binary has drifted from the repo, and whether the hooks are wired in `settings.json`. It
 never repairs anything; it points out the command that does. Exit 1 only on a hard
 failure (corruption, or a schema this build cannot read), so a warning like a digest
-backlog does not turn it red. `--full` runs the complete `integrity_check` instead of
+backlog does not turn it red. A check marked `?` could not be made, for example because
+another process had the database locked; run `doctor` again to get an answer. `--full` runs the complete `integrity_check` instead of
 `quick_check`, and also reads every transcript to list what the indexer skips: each line
 kind with a count and a sample of its longest text (`skipped` in `--json`). Use it to judge
 whether a kind that recurs with long, user-typed text ought to be indexed; the list never

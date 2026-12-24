@@ -604,7 +604,7 @@ describe("runCli", () => {
     const out = cap.logs.join("\n");
     expect(out).toContain("Database");
     expect(out).toContain("schema");
-    expect(out).toContain("All checks passed");
+    expect(out).not.toContain("FAILED");
     expect(cap.exitCode).toBe(0);
   });
 

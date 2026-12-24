@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { type BuildStamp, buildStamp } from "./build-stamp.ts";
 import { count, SCHEMA_VERSION } from "./db.ts";
 import { summaryCoverage } from "./digest/stale.ts";
-import { FTS_INDEXES, type FtsIndex, ftsIndexDamage, namesFtsIndex } from "./fts-index.ts";
+import { FTS_INDEXES, type FtsIndex, ftsIndexDamage, isBusy, namesFtsIndex } from "./fts-index.ts";
 import { countCursors, orphanedCursorPaths } from "./scan.ts";
 import type { SourceAdapter } from "./sources/adapter.ts";
 import { discoverAllSessionFiles } from "./sources/registry.ts";
@@ -94,7 +94,8 @@ const ftsCheck = (db: Database, index: FtsIndex, integrity: Check): Check => {
     const rebuildable = integrity.status === "ok" || integrity.remedy === REBUILD_INDEXES;
     return check.fail(damage, rebuildable ? REBUILD_INDEXES : RESTORE_BACKUP);
   } catch (error) {
-    return check.fail((error as Error).message);
+    const { message } = error as Error;
+    return isBusy(error) ? check.unknown(message) : check.fail(message);
   }
 };
 
