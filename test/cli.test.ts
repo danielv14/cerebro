@@ -281,7 +281,7 @@ describe("runCli", () => {
     expect(help.exitCode).toBe(0);
   });
 
-  test("show without an id fails via the shared resolveThread", () => {
+  test("show without an id is refused by the dispatcher", () => {
     const cap = makeIO();
     cli(["show"], cap.io, () => memDb());
     expect(cap.errs.join("\n")).toContain("show: missing <session-id>");
@@ -683,13 +683,23 @@ describe("runCli", () => {
     [["relevant", ""], "relevant: missing <prompt>"],
     [["digest", "search"], "digest search: missing <query>"],
     [["digest", "show"], "digest show: missing <session-id>"],
-    [["digest", "run"], "digest run: pass either <session-id> or --stdin"],
-    [["digest", "run", "SESS", "--stdin"], "digest run: pass either <session-id> or --stdin"],
-  ])("%j is refused before it does anything", (args, message) => {
+  ])("%j is refused without opening the archive", (args, message) => {
     const cap = makeIO();
-    cli(args, cap.io, memDb);
+    let opened = false;
+    cli(args, cap.io, () => {
+      opened = true;
+      return memDb();
+    });
+    expect(opened).toBe(false);
     expect(cap.errs.join("\n")).toContain(message);
     expect(cap.logs).toEqual([]);
+    expect(cap.exitCode).toBe(1);
+  });
+
+  test.each([[[]], [["SESS", "--stdin"]]])("digest run %j needs exactly one source", (args) => {
+    const cap = makeIO();
+    cli(["digest", "run", ...args], cap.io, memDb);
+    expect(cap.errs).toEqual(["digest run: pass either <session-id> or --stdin"]);
     expect(cap.exitCode).toBe(1);
   });
 

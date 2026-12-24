@@ -154,7 +154,7 @@ export const runCli = (
   }
 
   let command: Command;
-  let given: string[];
+  let rest: string[];
   let label: string;
   if (isGroup(node)) {
     const action = positionals[1];
@@ -164,11 +164,11 @@ export const runCli = (
       return;
     }
     command = sub;
-    given = positionals.slice(2);
+    rest = positionals.slice(2);
     label = `${name} ${action}`;
   } else {
     command = node;
-    given = positionals.slice(1);
+    rest = positionals.slice(1);
     label = name;
   }
 
@@ -184,7 +184,7 @@ export const runCli = (
   let commandArgs: Record<string, unknown>;
   let operand: string | undefined;
   try {
-    operand = readOperand(command.operand, given, label);
+    operand = readOperand(command.operand, rest, label);
     commandArgs = readOptions(command.options, values, now);
   } catch (error) {
     fail((error as Error).message);

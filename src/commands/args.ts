@@ -131,7 +131,6 @@ export const readOptions = <T extends OptionTable>(
 
 export interface Operand {
   name: string;
-  // Several words form one value, so a query needs no quotes.
   words?: true;
   optional?: true;
 }
@@ -147,10 +146,10 @@ export const readOperand = (
   given: string[],
   label: string,
 ): string | undefined => {
-  const extra = operand?.words ? undefined : given[operand ? 1 : 0];
-  if (extra !== undefined) {
+  const allowed = operand?.words ? Number.POSITIVE_INFINITY : operand ? 1 : 0;
+  if (given.length > allowed) {
     throw new CliError(
-      `Unexpected argument "${extra}" for \`cerebro ${label}\`. See cerebro --help.`,
+      `Unexpected argument "${given[allowed]}" for \`cerebro ${label}\`. See cerebro --help.`,
     );
   }
   const value = given.join(" ") || undefined;
